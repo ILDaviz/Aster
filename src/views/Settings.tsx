@@ -378,11 +378,11 @@ export function Settings({ active }: { active: boolean }) {
   // Read for the search too: its results show these rows from any category.
   const startupShown = active && (category === "gaming" || searchQuery !== null);
   const startupMode = useWindowsStartupMode(startupShown, !!settings?.aster?.gamingModeDefault);
-  const [autoLogon, setAutoLogon] = useState<{ enabled: boolean; managedByAster: boolean; otherUser: string | null; account: string; passwordlessPolicy: boolean } | null>(null);
+  const [autoLogon, setAutoLogon] = useState<{ enabled: boolean; managedByAster: boolean; otherUser: string | null; account: string; passwordlessPolicy: boolean; wakeLockActive: boolean } | null>(null);
   const savingAutoLogon = useRef(false);
   const refreshAutoLogon = useCallback(() => {
     if (!isTauri) return;
-    void invoke<{ enabled: boolean; managedByAster: boolean; otherUser: string | null; account: string; passwordlessPolicy: boolean }>("windows_autologon_status")
+    void invoke<{ enabled: boolean; managedByAster: boolean; otherUser: string | null; account: string; passwordlessPolicy: boolean; wakeLockActive: boolean }>("windows_autologon_status")
       .then(setAutoLogon)
       .catch(() => {});
   }, []);
@@ -394,15 +394,33 @@ export function Settings({ active }: { active: boolean }) {
     savingAutoLogon.current = true;
     try {
       if (isTauri) {
-        const next = await invoke<{ enabled: boolean; managedByAster: boolean; otherUser: string | null; account: string; passwordlessPolicy: boolean }>("windows_autologon_set", { enabled });
+        const next = await invoke<{ enabled: boolean; managedByAster: boolean; otherUser: string | null; account: string; passwordlessPolicy: boolean; wakeLockActive: boolean }>("windows_autologon_set", { enabled });
         setAutoLogon(next);
       } else {
-        setAutoLogon((prev) => ({ enabled, managedByAster: enabled, otherUser: null, account: prev?.account || "Windows", passwordlessPolicy: false }));
+        setAutoLogon((prev) => ({ enabled, managedByAster: enabled, otherUser: null, account: prev?.account || "Windows", passwordlessPolicy: false, wakeLockActive: false }));
       }
       if (enabled && !useStore.getState().settings?.aster?.gamingLockOnExit) {
         void patchAster({ gamingLockOnExit: true }).catch(() => {});
       }
       toast(t(enabled ? "Windows automatic sign-in enabled" : "Windows automatic sign-in disabled"), "good");
+    } catch (error) {
+      refreshAutoLogon();
+      toast(errorText(error), "warn");
+    } finally {
+      savingAutoLogon.current = false;
+    }
+  };
+  const syncAutoLogonWake = async () => {
+    if (savingAutoLogon.current) return;
+    savingAutoLogon.current = true;
+    try {
+      if (isTauri) {
+        const next = await invoke<{ enabled: boolean; managedByAster: boolean; otherUser: string | null; account: string; passwordlessPolicy: boolean; wakeLockActive: boolean }>("windows_autologon_sync_wake");
+        setAutoLogon(next);
+      } else {
+        setAutoLogon((prev) => prev ? { ...prev, wakeLockActive: false } : prev);
+      }
+      toast(t("Password on wake from sleep disabled"), "good");
     } catch (error) {
       refreshAutoLogon();
       toast(errorText(error), "warn");
@@ -1120,6 +1138,10 @@ export function Settings({ active }: { active: boolean }) {
           if (enabled) setFlow("autoSignIn");
           else void changeAutoLogon(false);
         } },
+      ...(autoLogon?.enabled && autoLogon?.managedByAster && autoLogon?.wakeLockActive ? [{
+        kind: "button" as const, id: "gaming-sync-wake", label: t("Skip password when waking from sleep"),
+        run: () => void syncAutoLogonWake(),
+      }] : []),
       { kind: "toggle", id: "gaming-lock-on-exit", label: t("Lock Windows when leaving Gaming Mode"),
         value: !!prefs?.gamingLockOnExit,
         set: (gamingLockOnExit) => set({ gamingLockOnExit }) },

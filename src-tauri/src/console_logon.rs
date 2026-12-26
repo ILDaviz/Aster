@@ -41,12 +41,15 @@ pub struct AutoLogonStatus {
     pub account: String,
     /// Whether Windows 11's "only allow Windows Hello sign-in" policy is currently active.
     pub passwordless_policy: bool,
+    /// Whether Windows currently requires a password when waking from sleep (`CONSOLELOCK != 0`).
+    pub wake_lock_active: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Action {
     Enable { expected_account: String, owner_hwnd: usize },
     Disable,
+    SyncWake,
     CleanupUninstall,
 }
 
@@ -60,6 +63,7 @@ impl Action {
                 Some(Self::Enable { expected_account: account.clone(), owner_hwnd: hwnd.parse().ok()? })
             }
             [verb] if verb == "disable" => Some(Self::Disable),
+            [verb] if verb == "sync-wake" => Some(Self::SyncWake),
             [verb] if verb == "cleanup-uninstall" => Some(Self::CleanupUninstall),
             _ => None,
         }
@@ -103,6 +107,7 @@ fn classify_status(
     default_user: Option<&str>,
     managed_flag: bool,
     passwordless_policy: bool,
+    wake_lock_active: bool,
     session_domain: &str,
     session_user: &str,
     session_upn: Option<&str>,
@@ -112,17 +117,17 @@ fn classify_status(
     let cfg_user = default_user.unwrap_or("").trim();
     let cfg_domain = default_domain.unwrap_or("").trim();
     if !active || cfg_user.is_empty() {
-        return AutoLogonStatus { enabled: false, managed_by_aster: false, other_user: None, account, passwordless_policy };
+        return AutoLogonStatus { enabled: false, managed_by_aster: false, other_user: None, account, passwordless_policy, wake_lock_active };
     }
     if same_account(cfg_domain, cfg_user, session_domain, session_user, session_upn) {
-        AutoLogonStatus { enabled: true, managed_by_aster: managed_flag, other_user: None, account, passwordless_policy }
+        AutoLogonStatus { enabled: true, managed_by_aster: managed_flag, other_user: None, account, passwordless_policy, wake_lock_active }
     } else {
         let other = if cfg_user.contains('\\') || cfg_user.contains('@') || cfg_domain.is_empty() {
             cfg_user.to_owned()
         } else {
             format_account(cfg_domain, cfg_user)
         };
-        AutoLogonStatus { enabled: false, managed_by_aster: false, other_user: Some(other), account, passwordless_policy }
+        AutoLogonStatus { enabled: false, managed_by_aster: false, other_user: Some(other), account, passwordless_policy, wake_lock_active }
     }
 }
 
@@ -346,6 +351,14 @@ mod native {
             .is_ok_and(|v| v == 1)
     }
 
+    fn wake_lock_active() -> bool {
+        let Some(scheme) = active_power_scheme() else { return false };
+        let (mut ac, mut dc) = (0u32, 0u32);
+        let ac_on = unsafe { PowerReadACValueIndex(null_mut(), &scheme, &SUB_NONE, &CONSOLE_LOCK, &mut ac) } == 0 && ac != 0;
+        let dc_on = unsafe { PowerReadDCValueIndex(null_mut(), &scheme, &SUB_NONE, &CONSOLE_LOCK, &mut dc) } == 0 && dc != 0;
+        ac_on || dc_on
+    }
+
     pub fn status() -> Result<AutoLogonStatus, String> {
         let (domain, user) = session_user().ok_or_else(|| ACCOUNT_MISMATCH.to_owned())?;
         let upn = current_user_upn(&domain, &user);
@@ -361,30 +374,17 @@ mod native {
             def_user.as_deref(),
             aster_managed(),
             passwordless_enabled(),
+            wake_lock_active(),
             &domain,
             &user,
             upn.as_deref(),
         ))
     }
 
-    /// Launches `aster.exe --windows-autologon ...` elevated with `runas` so Windows asks for
-    /// administrator consent once and keeps all credentials strictly inside the elevated process.
-    pub fn set(enabled: bool, owner_hwnd: usize) -> Result<AutoLogonStatus, String> {
+    fn run_elevated(params: &str, owner_hwnd: usize) -> Result<i32, String> {
         let exe = std::env::current_exe().map_err(|_| FAILED.to_owned())?;
-        let params = if enabled {
-            let (domain, user) = session_user().ok_or_else(|| ACCOUNT_MISMATCH.to_owned())?;
-            let account = format_account(&domain, &user);
-            let escaped = account.replace('"', "");
-            if owner_hwnd != 0 {
-                format!("{CLI_FLAG} enable \"{escaped}\" {owner_hwnd}")
-            } else {
-                format!("{CLI_FLAG} enable \"{escaped}\"")
-            }
-        } else {
-            format!("{CLI_FLAG} disable")
-        };
-        let (file, verb, line) = (wide(&exe.to_string_lossy()), wide("runas"), wide(&params));
-        let exit_code = unsafe {
+        let (file, verb, line) = (wide(&exe.to_string_lossy()), wide("runas"), wide(params));
+        unsafe {
             let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
             info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
             info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
@@ -400,8 +400,26 @@ mod native {
             let mut code = EXIT_FAILED as u32;
             let read = GetExitCodeProcess(info.hProcess, &mut code);
             CloseHandle(info.hProcess);
-            if read == 0 { EXIT_FAILED } else { code as i32 }
+            Ok(if read == 0 { EXIT_FAILED } else { code as i32 })
+        }
+    }
+
+    /// Launches `aster.exe --windows-autologon ...` elevated with `runas` so Windows asks for
+    /// administrator consent once and keeps all credentials strictly inside the elevated process.
+    pub fn set(enabled: bool, owner_hwnd: usize) -> Result<AutoLogonStatus, String> {
+        let params = if enabled {
+            let (domain, user) = session_user().ok_or_else(|| ACCOUNT_MISMATCH.to_owned())?;
+            let account = format_account(&domain, &user);
+            let escaped = account.replace('"', "");
+            if owner_hwnd != 0 {
+                format!("{CLI_FLAG} enable \"{escaped}\" {owner_hwnd}")
+            } else {
+                format!("{CLI_FLAG} enable \"{escaped}\"")
+            }
+        } else {
+            format!("{CLI_FLAG} disable")
         };
+        let exit_code = run_elevated(&params, owner_hwnd)?;
         match exit_code {
             EXIT_OK => {
                 crate::log::info(if enabled {
@@ -415,6 +433,18 @@ mod native {
             EXIT_VALIDATION_FAILED => Err(VALIDATION_FAILED.into()),
             EXIT_ACCOUNT_MISMATCH => Err(ACCOUNT_MISMATCH.into()),
             _ => Err(FAILED.into()),
+        }
+    }
+
+    /// Disables Windows' wake-from-sleep password (`CONSOLELOCK = 0`) for an existing Aster-managed
+    /// automatic sign-in without asking for the user's password again.
+    pub fn sync_wake(owner_hwnd: usize) -> Result<AutoLogonStatus, String> {
+        let exit_code = run_elevated(&format!("{CLI_FLAG} sync-wake"), owner_hwnd)?;
+        if exit_code == EXIT_OK {
+            crate::log::info("console logon: Windows wake-from-sleep password disabled");
+            status()
+        } else {
+            Err(FAILED.into())
         }
     }
 
@@ -793,6 +823,18 @@ mod native {
         Ok(())
     }
 
+    fn apply_sync_wake() -> Result<(), i32> {
+        if !aster_managed() {
+            return Err(EXIT_FAILED);
+        }
+        let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let aster_key = machine
+            .open_subkey_with_flags(ASTER_AUTOLOGON_KEY, KEY_READ | KEY_SET_VALUE | KEY_WOW64_64KEY)
+            .map_err(|_| EXIT_FAILED)?;
+        disable_console_lock_on_wake(&aster_key);
+        Ok(())
+    }
+
     pub fn run_from_command_line() -> ! {
         let args: Vec<String> = std::env::args().skip(2).collect();
         let code = match Action::parse(&args) {
@@ -803,6 +845,10 @@ mod native {
                 }
             }
             Some(Action::Disable) => match apply_disable(false) {
+                Ok(()) => EXIT_OK,
+                Err(code) => code,
+            },
+            Some(Action::SyncWake) => match apply_sync_wake() {
                 Ok(()) => EXIT_OK,
                 Err(code) => code,
             },
@@ -894,6 +940,26 @@ pub async fn windows_autologon_set(app: tauri::AppHandle, enabled: bool) -> Resu
     }
 }
 
+#[tauri::command]
+pub async fn windows_autologon_sync_wake(app: tauri::AppHandle) -> Result<AutoLogonStatus, String> {
+    #[cfg(windows)]
+    {
+        use tauri::Manager;
+        let owner_hwnd = app.get_window("main")
+            .and_then(|w| w.hwnd().ok())
+            .map(|h| h.0 as usize)
+            .unwrap_or(0);
+        tauri::async_runtime::spawn_blocking(move || native::sync_wake(owner_hwnd))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err(FAILED.to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -910,6 +976,7 @@ mod tests {
             Some(Action::Enable { expected_account: r"PC\David".into(), owner_hwnd: 12345 })
         );
         assert_eq!(Action::parse(&s(&["disable"])), Some(Action::Disable));
+        assert_eq!(Action::parse(&s(&["sync-wake"])), Some(Action::SyncWake));
         assert_eq!(Action::parse(&s(&["cleanup-uninstall"])), Some(Action::CleanupUninstall));
         for bad in [
             &[][..],
@@ -941,13 +1008,13 @@ mod tests {
 
     #[test]
     fn status_distinguishes_current_user_other_user_and_disabled() {
-        let disabled = classify_status(Some("0"), Some("PC"), Some("David"), false, true, "PC", "David", None);
-        assert!(!disabled.enabled && !disabled.managed_by_aster && disabled.other_user.is_none() && disabled.passwordless_policy);
+        let disabled = classify_status(Some("0"), Some("PC"), Some("David"), false, true, true, "PC", "David", None);
+        assert!(!disabled.enabled && !disabled.managed_by_aster && disabled.other_user.is_none() && disabled.passwordless_policy && disabled.wake_lock_active);
 
-        let mine = classify_status(Some("1"), Some("PC"), Some("David"), true, false, "PC", "David", None);
-        assert!(mine.enabled && mine.managed_by_aster && mine.other_user.is_none());
+        let mine = classify_status(Some("1"), Some("PC"), Some("David"), true, false, false, "PC", "David", None);
+        assert!(mine.enabled && mine.managed_by_aster && mine.other_user.is_none() && !mine.wake_lock_active);
 
-        let other = classify_status(Some("1"), Some("PC"), Some("Alice"), false, false, "PC", "David", None);
+        let other = classify_status(Some("1"), Some("PC"), Some("Alice"), false, false, true, "PC", "David", None);
         assert!(!other.enabled && !other.managed_by_aster && other.other_user.as_deref() == Some(r"PC\Alice"));
     }
 

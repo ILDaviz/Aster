@@ -3972,6 +3972,7 @@ pub fn run() {
             shell_mode::shell_mode_set,
             console_logon::windows_autologon_status,
             console_logon::windows_autologon_set,
+            console_logon::windows_autologon_sync_wake,
             guide::guide_present,
             guide::commands::guide_restore,
             guide::guide_detached_requested,
