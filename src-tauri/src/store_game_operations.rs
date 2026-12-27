@@ -303,14 +303,51 @@ fn install_root(app: &AppHandle, g: &Game, chosen: Option<&Path>) -> PathBuf {
     roots.iter().find(|base| desired(base, g).join(PREFIX).is_file()).cloned().unwrap_or_else(|| default_root(app))
 }
 
-/// A folder picked in the install dialog: an existing, ordinary folder given by its full path.
+fn same_root(a: &Path, b: &Path) -> bool {
+    let mut left = a.components();
+    let mut right = b.components();
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) => {
+                #[cfg(windows)]
+                let equal = x.as_os_str().to_string_lossy().eq_ignore_ascii_case(&y.as_os_str().to_string_lossy());
+                #[cfg(not(windows))]
+                let equal = x == y;
+                if !equal { return false; }
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Aster's own default Games folder may not exist yet before the first install (and is removed
+/// again if that first download is canceled): accept it when absent as long as its nearest
+/// existing ancestor is an ordinary folder.
+fn can_create_default(path: &Path) -> bool {
+    if !matches!(fs::symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+        return false;
+    }
+    path.ancestors().skip(1).find(|p| fs::symlink_metadata(p).is_ok())
+        .is_some_and(|ancestor| ancestor.is_dir() && ordinary(ancestor))
+}
+
+/// A folder picked in the install dialog: an existing, ordinary folder given by its full path,
+/// or Aster's own default Games folder before the first install creates it.
 fn checked_root(raw: &str) -> Result<PathBuf, String> {
+    checked_root_with_default(raw, &crate::paths::get().game_roots()[0])
+}
+
+fn checked_root_with_default(raw: &str, default: &Path) -> Result<PathBuf, String> {
     let path = PathBuf::from(raw.trim());
     if raw.trim().is_empty() || !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err("Choose a folder on this PC for the game".into());
     }
-    if !path.is_dir() || !ordinary(&path) { return Err("Aster can't install games in this folder".into()); }
-    Ok(path)
+    if path.is_dir() && ordinary(&path) {
+        return Ok(if same_root(&path, default) { default.to_owned() } else { path });
+    }
+    if same_root(&path, default) && can_create_default(&path) { return Ok(default.to_owned()); }
+    Err("Aster can't install games in this folder".into())
 }
 
 /// What the install dialog chose: the game folder and the game's language.
@@ -1848,6 +1885,40 @@ mod tests {
         let temp = std::env::temp_dir();
         assert_eq!(checked_root(&temp.to_string_lossy()).unwrap(), temp);
         assert!(checked_root(&temp.join("..").to_string_lossy()).is_err());
+
+        // Aster's own default Games folder is accepted before the first install creates it,
+        // while arbitrary missing folders and a file in the default folder's place or its parent
+        // are still refused.
+        let base = scratch("default-root");
+        let default = base.join("Games");
+        assert!(!default.exists());
+        assert_eq!(checked_root_with_default(&default.to_string_lossy(), &default).unwrap(), default);
+        #[cfg(windows)]
+        {
+            let variant = format!("{}\\", default.to_string_lossy().to_ascii_lowercase().replace('\\', "/"));
+            assert_eq!(checked_root_with_default(&variant, &default).unwrap(), default);
+        }
+        assert!(checked_root_with_default(&base.join("Other").to_string_lossy(), &default).is_err());
+        // A regular file where an ancestor or the default folder itself sits is refused.
+        let file_parent = base.join("blocked");
+        fs::write(&file_parent, b"not a folder").unwrap();
+        let blocked_default = file_parent.join("Games");
+        assert!(checked_root_with_default(&blocked_default.to_string_lossy(), &blocked_default).is_err());
+        fs::write(&default, b"not a folder").unwrap();
+        assert!(checked_root_with_default(&default.to_string_lossy(), &default).is_err());
+        fs::remove_file(&default).unwrap();
+        // A first download creates the default folder; canceling removes it again, and a retry
+        // still accepts the absent default folder.
+        let data = scratch("default-root-data");
+        let dir = partial_download(&data, &default, "epic:Tumeric");
+        assert!(default.is_dir() && dir.is_dir());
+        assert_eq!(checked_root_with_default(&default.to_string_lossy(), &default).unwrap(), default);
+        let record = read_pending(&data).remove("epic:Tumeric").unwrap();
+        discard(&data, "epic:Tumeric", &record).unwrap();
+        assert!(!default.exists());
+        assert_eq!(checked_root_with_default(&default.to_string_lossy(), &default).unwrap(), default);
+        fs::remove_dir_all(data).unwrap();
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
