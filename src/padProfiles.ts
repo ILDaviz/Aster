@@ -4,7 +4,7 @@ export type PadModel =
   | "xbox360" | "xbox-one"
   | "dualshock3" | "dualshock4" | "dualsense"
   | "switch-pro" | "switch2-pro" | "switch-joycon-left" | "switch-joycon-right" | "switch-joycon-pair"
-  | "8bitdo-ultimate-2c-wireless" | "steam-virtual";
+  | "8bitdo-ultimate-2c-wireless" | "steam-controller" | "steam-virtual";
 
 export type PadProfile = {
   family: PadFamily;

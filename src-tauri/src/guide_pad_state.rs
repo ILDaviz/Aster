@@ -215,6 +215,16 @@ pub(super) fn active_press(
     candidates.min_by_key(|id| (Some(*id) != active, *id))
 }
 
+/// Steam's virtual pads that only repeat a Steam Controller Aster reads itself: reading both would double
+/// every press. They stay open, because games use them. With no real Steam Controller, or while another
+/// program has the pad and Steam speaks for it, a virtual pad works as before.
+pub(super) fn repeated_pads<'a>(pads: impl Iterator<Item = &'a PadIdentity> + Clone, elsewhere: bool) -> Vec<u32> {
+    if elsewhere || !pads.clone().any(|pad| !pad.r#virtual && pad.model == Some("steam-controller")) {
+        return Vec::new();
+    }
+    pads.filter(|pad| pad.model == Some("steam-virtual")).map(|pad| pad.id).collect()
+}
+
 /// Route auxiliary windows to the last pad used and fall back to the first live pad on detach.
 pub(super) fn navigation_pad(active: Option<u32>, live: impl Iterator<Item = u32>) -> Option<u32> {
     live.min_by_key(|id| (Some(*id) != active, *id))
@@ -333,6 +343,19 @@ mod tests {
         }
         let unknown = PadIdentity::new(8, None, 0, 0, 1, 1, false);
         assert_eq!((unknown.family, unknown.model, unknown.r#virtual), ("generic", None, false));
+    }
+
+    #[test]
+    fn steams_virtual_pad_gives_way_only_to_a_real_steam_controller_in_aster() {
+        let real = |id| PadIdentity::new(id, None, 0x28de, 0x1304, 1, 1, false);
+        let steam = |id| PadIdentity::new(id, None, 0x28de, 0x11ff, 0, 2, false);
+        let xbox = || PadIdentity::new(9, None, 0x045e, 0x0b13, 3, 3, false);
+        assert_eq!(repeated_pads([real(1), steam(2), xbox()].iter(), false), [2]);
+        assert_eq!(repeated_pads([real(1), real(3), steam(2), steam(4)].iter(), false), [2, 4]);
+        // A game or an app in front: there Steam's pad is the one that speaks.
+        assert!(repeated_pads([real(1), steam(2)].iter(), true).is_empty());
+        // Other pads under Steam Input keep their virtual pad.
+        assert!(repeated_pads([steam(2), xbox()].iter(), false).is_empty());
     }
 
     #[test]
