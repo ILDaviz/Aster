@@ -240,6 +240,30 @@ const settingsIcons: Record<string, string> = {
   "lossless:sync": "refresh",
   "lossless:auto": "player-play",
   "widget-lossless": "maximize",
+  "widget-opensense": "propeller",
+  "opensense:operating": "gauge",
+  "opensense:fans": "propeller",
+  "opensense:boost:": "wind",
+  "opensense:curve:": "chart-line",
+  "opensense:antiThrottle": "flame",
+  "opensense:coolBoost": "snowflake",
+  "opensense:dust": "windmill",
+  "opensense:brightness:": "sun-high",
+  "opensense:effect:": "bulb",
+  "opensense:color:": "palette",
+  "opensense:random:": "palette",
+  "opensense:speed:": "gauge",
+  "opensense:direction:": "rotate",
+  "opensense:backlightAutoOff": "keyboard",
+  "opensense:chargeLimit": "battery-automotive",
+  "opensense:usbCharging": "usb",
+  "opensense:usbFloor": "usb",
+  "opensense:windowsKey": "brand-windows",
+  "opensense:fnLock": "lock",
+  "opensense:lcdOverdrive": "rocket",
+  "opensense:gpu": "cpu",
+  "opensense:bootAnimation": "player-play",
+  "opensense:calibration": "battery-charging",
   "retry-folders": "folder-search",
   "category-accounts": "users",
   "category-center": "adjustments-horizontal",
@@ -352,6 +376,7 @@ const settingsIcons: Record<string, string> = {
 function iconName(id: string) {
   if (settingsIcons[id]) return settingsIcons[id];
   if (id.startsWith("notice-") && id.endsWith("-delivery")) return "bell";
+  if (id.startsWith("opensense:")) return settingsIcons[id.split(":", 2).join(":") + ":"];
   const prefix = ["music-folder-", "game-folder-", "emulator-profile-", "emu-auto-", "amd:", "nvidia:", "network-wifi:", "network-cable:", "handheld:app:"].find((prefix) => id.startsWith(prefix));
   return prefix && settingsIcons[prefix];
 }

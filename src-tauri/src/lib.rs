@@ -272,6 +272,7 @@ mod handheld_lenovo;
 #[cfg(windows)]
 mod wmi;
 mod lossless_scaling;
+mod opensense;
 mod optiscaler;
 #[cfg(windows)]
 mod in_game;
@@ -4525,6 +4526,8 @@ pub fn run() {
             amd_controls::amd_controls_status,
             amd_controls::amd_controls_set,
             nvidia_controls::nvidia_controls_status,
+            opensense::opensense_status,
+            opensense::opensense_set,
             lossless_scaling::lossless_scaling_status,
             lossless_scaling::lossless_scaling_scale,
             lossless_scaling::lossless_scaling_set,
