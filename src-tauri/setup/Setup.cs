@@ -23,7 +23,10 @@ using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("Aster Setup")]
 [assembly: AssemblyCompany("LoZazaMastro")]
+[assembly: AssemblyCopyright("\u00a9 2026 LoZazaMastro")]
 [assembly: AssemblyProduct("Aster")]
+// Windows' own libraries only: one left beside the setup, in Downloads, would run as administrator.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
 namespace Aster.Setup {
   internal static class Program {
@@ -112,11 +115,11 @@ namespace Aster.Setup {
         // Windows Settings → Apps → Uninstall starts this copy with /uninstall (Registration below).
         bool uninstall = args.Length == 1 && (args[0].Equals("/uninstall", StringComparison.OrdinalIgnoreCase) ||
           args[0].Equals("--uninstall", StringComparison.OrdinalIgnoreCase));
-        bool remove = (args.Length == 6 || args.Length == 7) && args[0] == "--remove";
+        bool remove = (args.Length == 5 || args.Length == 6) && args[0] == "--remove";
         removing = uninstall || remove;
         if (args.Length != 0 && !apply && !uninstall && !remove) return 2;
         string handOff = null;
-        if (apply || (remove && args.Length == 7)) {
+        if (apply || (remove && args.Length == 6)) {
           Guid request;
           if (!Guid.TryParseExact(args[args.Length - 1], "N", out request)) return 2;
           handOff = SetupWindow.HandOffPrefix + request.ToString("N");
@@ -124,8 +127,8 @@ namespace Aster.Setup {
         var app = new Application();
         SetupWindow setup;
         if (uninstall || remove) {
-          var removal = remove ? new Removal(args[1] == "1", Decode(args[2]), Decode(args[3])) : Removal.ForCurrentUser(true);
-          setup = new SetupWindow(Registration.InstallLocation() ?? PreviousFolder(), true, true, false, false, remove, remove ? Place(args[4], args[5]) : null, removal, handOff);
+          var removal = remove ? new Removal(Decode(args[1]), Decode(args[2])) : Removal.ForCurrentUser();
+          setup = new SetupWindow(Registration.InstallLocation() ?? PreviousFolder(), true, true, false, false, remove, remove ? Place(args[3], args[4]) : null, removal, handOff);
         } else {
           string folder = apply ? Folder(Decode(args[1])) : PreviousFolder();
           bool access = apply ? args[5] == "1" : ControllerAccess.Chosen();
@@ -236,6 +239,8 @@ namespace Aster.Setup {
           string file = item.FullName;
           string extension = Path.GetExtension(file);
           if (!extension.Equals(".exe", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".dll", StringComparison.OrdinalIgnoreCase)) continue;
+          // This setup, when Aster's data is inside the installation: Aster keeps it open until it ends.
+          if (Path.GetFileName(file).Equals(Path.GetFileName(Program.Assembly.Location), StringComparison.OrdinalIgnoreCase)) continue;
           try { using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } continue; }
           catch (IOException error) {
             int code = error.HResult & 0xffff;
@@ -305,8 +310,8 @@ namespace Aster.Setup {
   }
 
   internal sealed class SetupWindow {
-    // One thing per page, in order: installing asks where and how to find Aster; uninstalling asks what to keep.
-    private enum Stage { Welcome, Terms, Where, Access, Shortcuts, Keep, Result }
+    // One thing per page, in order: installing asks where and how to find Aster; uninstalling asks nothing.
+    private enum Stage { Welcome, Terms, Where, Access, Shortcuts, Result }
 
     internal readonly Window Window;
     internal int ExitCode = 1602;
@@ -355,7 +360,7 @@ namespace Aster.Setup {
         } catch (Exception) { accepted = false; }
         if (!accepted) elevated = false;
       }
-      steps = removal == null ? new[] { Stage.Welcome, Stage.Terms, Stage.Where, Stage.Access, Stage.Shortcuts } : new[] { Stage.Welcome, Stage.Keep };
+      steps = removal == null ? new[] { Stage.Welcome, Stage.Terms, Stage.Where, Stage.Access, Stage.Shortcuts } : new[] { Stage.Welcome };
       using (var xaml = Program.Assembly.GetManifestResourceStream("Window.xaml"))
         Window = (Window)XamlReader.Load(xaml);
       BitmapFrame icon;
@@ -392,24 +397,22 @@ namespace Aster.Setup {
       Get<CheckBox>("StartMenu").Content = Lang.Get("StartMenu");
       Get<CheckBox>("LaunchNow").Content = Lang.Get("LaunchNow");
       Get<TextBlock>("PermissionNote").Text = Lang.Get("PermissionNote");
-      Get<TextBlock>("KeepTitle").Text = Lang.Get("KeepTitle");
-      Get<CheckBox>("KeepData").Content = Lang.Get("KeepData");
-      Get<TextBlock>("KeepNote").Text = Lang.Get("PermissionNote");
+      Get<TextBlock>("UninstallData").Text = Lang.Get("UninstallData");
+      Get<TextBlock>("UninstallNote").Text = Lang.Get("PermissionNote");
+      Get<StackPanel>("Uninstalling").Visibility = removal != null ? Visibility.Visible : Visibility.Collapsed;
       Get<Button>("Aside").Content = Lang.Get("Back");
       Get<Button>("Cancel").Content = Lang.Get("Cancel");
-      if (removal != null) Get<CheckBox>("KeepData").IsChecked = removal.KeepData;
-      KeepDataChanged();
 
       Get<CheckBox>("Desktop").IsChecked = desktop; Get<CheckBox>("StartMenu").IsChecked = start;
       Get<CheckBox>("LaunchNow").IsChecked = launch;
       SetFolder(initial);
-      foreach (var name in new[] { "Desktop", "StartMenu", "KeepData", "LaunchNow" }) {
+      foreach (var name in new[] { "Desktop", "StartMenu", "LaunchNow" }) {
         var toggle = Get<CheckBox>(name);
         Toggle(toggle, false);
-        toggle.Checked += delegate { Toggle(toggle, true); KeepDataChanged(); };
+        toggle.Checked += delegate { Toggle(toggle, true); };
         // Collapsed until its page shows: sync its parts again when it appears, in case the template came late.
         toggle.IsVisibleChanged += delegate { if (toggle.IsVisible) Toggle(toggle, false); };
-        toggle.Unchecked += delegate { Toggle(toggle, true); KeepDataChanged(); };
+        toggle.Unchecked += delegate { Toggle(toggle, true); };
       }
 
       eye = new Mascot(Window, Get<Canvas>("Eye"), Get<UIElement>("Pupil"), Get<UIElement>("LidTop"), Get<UIElement>("LidBottom"),
@@ -526,14 +529,6 @@ namespace Aster.Setup {
     // The same words for both flows, except where installing and uninstalling differ.
     private string Text(string install, string uninstall) { return Lang.Get(removal == null ? install : uninstall); }
 
-    // Under «Keep my data…»: what stays, or what goes.
-    private void KeepDataChanged() {
-      var info = Get<TextBlock>("KeepDataInfo");
-      bool keep = Get<CheckBox>("KeepData").IsChecked == true;
-      info.Text = Lang.Get(keep ? "KeepDataOn" : "KeepDataOff");
-      info.Foreground = keep ? (Brush)Get<TextBlock>("WelcomeText").Foreground : new SolidColorBrush(Color.FromRgb(0xA3, 0x2A, 0x1C));
-    }
-
     private void SetFolder(string value) {
       folder = value; var text = Get<TextBlock>("Folder"); text.Text = value; text.ToolTip = value;
     }
@@ -621,9 +616,9 @@ namespace Aster.Setup {
           var terms = Get<ScrollViewer>("TermsView");
           terms.ScrollToTop(); terms.Focus(); return;
         }
-        Get<Control>(next == Stage.Where ? "Browse" : next == Stage.Shortcuts ? "Desktop" : next == Stage.Keep ? "KeepData" : "Primary").Focus();
+        Get<Control>(next == Stage.Where ? "Browse" : next == Stage.Shortcuts ? "Desktop" : "Primary").Focus();
       });
-      Say(Lang.Get(next == Stage.Terms ? "SayTerms" : next == Stage.Where ? "SayWhere" : next == Stage.Access ? "SayAccess" : next == Stage.Shortcuts ? "SayShortcuts" : next == Stage.Keep ? "SayKeep" :
+      Say(Lang.Get(next == Stage.Terms ? "SayTerms" : next == Stage.Where ? "SayWhere" : next == Stage.Access ? "SayAccess" : next == Stage.Shortcuts ? "SayShortcuts" :
         removal == null ? "SayWelcomeBack" : "SayUninstall"));
     }
 
@@ -741,23 +736,28 @@ namespace Aster.Setup {
       bool launch = Get<CheckBox>("LaunchNow").IsChecked == true;
       // Always on: the page only says what it adds, with nothing to switch off by mistake.
       bool access = true;
-      if (removal != null) removal.KeepData = Get<CheckBox>("KeepData").IsChecked == true;
       if (!Program.Elevated()) {
         // Windows keeps delivering input while it asks for permission: a second press must not start a second copy.
         starting = true;
         EventWaitHandle shown = null, back = null, taken = null;
         Traces traces = null;
+        FileStream held = null;
         try {
           // The user's own folders travel with the request: an administrator account that elevates has others.
           string where = " " + ((int)Window.Left).ToString(Program.English) + " " + ((int)Window.Top).ToString(Program.English);
           string request = Guid.NewGuid().ToString("N");
           string arguments = (removal != null ?
-            "--remove " + (removal.KeepData ? "1" : "0") + " " + Program.Encode(removal.Local) + " " + Program.Encode(removal.Roaming) :
+            "--remove " + Program.Encode(removal.Local) + " " + Program.Encode(removal.Roaming) :
             "--apply-accepted " + Program.Encode(folder) + " " + (desktop ? "1" : "0") + " " + (start ? "1" : "0") + " " + (launch ? "1" : "0") + " " + (access ? "1" : "0")) + where + " " + request;
           shown = Program.Signal(HandOffPrefix + request);
           back = Program.Signal(HandOffPrefix + request + BackSuffix);
           taken = Program.Signal(HandOffPrefix + request + TakenSuffix);
           if (removal != null) { traces = Traces.Prepare(removal.Local, request); if (traces != null) traces.Await(); }
+          // Nobody can put another program in this one's place while Windows asks. An uninstall removes its own file.
+          if (removal == null) {
+            try { held = File.Open(Program.Assembly.Location, FileMode.Open, FileAccess.Read, FileShare.Read); }
+            catch (IOException) { } catch (UnauthorizedAccessException) { }
+          }
           var proc = Process.Start(new ProcessStartInfo(Program.Assembly.Location, arguments) {
               Verb = "runas", UseShellExecute = true
             });
@@ -765,6 +765,7 @@ namespace Aster.Setup {
           // shows the same page meanwhile and steps aside only once the other is on screen: nothing disappears.
           handedOff = true;
           var mine = traces; traces = null;
+          var self = held; held = null;
           Get<UIElement>("Root").IsHitTestVisible = false;
           page = Stage.Result; heading = 1;
           Swap(Installing, null);
@@ -794,6 +795,7 @@ namespace Aster.Setup {
           }, null, -1, true);
           proc.Exited += delegate {
             if (mine != null) mine.Dispose();
+            if (self != null) self.Dispose();
             Window.Dispatcher.BeginInvoke(new Action(delegate {
               int code = proc.ExitCode; proc.Dispose(); released = true;
               // Already back on the last page: the other copy only had to leave.
@@ -822,6 +824,7 @@ namespace Aster.Setup {
           if (back != null) back.Dispose();
           if (taken != null) taken.Dispose();
           if (traces != null) traces.Dispose();
+          if (held != null) held.Dispose();
         }
         return;
       }
@@ -913,7 +916,7 @@ namespace Aster.Setup {
         info = message ?? (!success ? (result == 1602 ? Lang.Get("RemoveCancelledInfo") : Lang.Format("RemoveFailedInfo", result)) :
           removal.Undone ? Lang.Get("RemovedUndone") :
           removal.Left.Count > 0 ? Lang.Format("RemovedLeft", String.Join(", ", removal.Left.ToArray())) :
-          removal.KeepData ? Lang.Get("RemovedKept") : Lang.Get("RemovedAll"));
+          Lang.Get("RemovedAll"));
         if (success && result == 3010) info += " " + Lang.Get("RemovedRestart");
         say = success ? "SayRemoved" : result == 1602 ? "SayRemoveCancelled" : "SayFailed";
       } else if (success && blocked != 0) {
@@ -1358,7 +1361,6 @@ namespace Aster.Setup {
       { "ShortcutsTitle", new[] { "Dove trovare Aster", "Where to find Aster", "Wo du Aster findest", "Où trouver Aster", "Dónde encontrar Aster", "Где искать Aster" } },
       { "ShortcutsText", new[] { "Scegli i collegamenti e se aprire Aster appena pronto.", "Choose your shortcuts, and whether Aster opens as soon as it’s ready.", "Wähle die Verknüpfungen und ob Aster gleich danach startet.", "Choisissez les raccourcis, et si Aster s’ouvre dès qu’il est prêt.", "Elige los accesos directos y si Aster se abre en cuanto esté listo.", "Выберите ярлыки и запускать ли Aster сразу после установки." } },
       { "PermissionNote", new[] { "Al prossimo passo Windows ti chiederà l’autorizzazione.", "Windows will ask for your permission at the next step.", "Im nächsten Schritt fragt Windows nach deiner Erlaubnis.", "À l’étape suivante, Windows vous demandera l’autorisation.", "En el siguiente paso Windows te pedirá permiso.", "На следующем шаге Windows запросит разрешение." } },
-      { "KeepTitle", new[] { "Cosa tenere", "What to keep", "Was bleiben soll", "Ce qu’il faut garder", "Qué conservar", "Что сохранить" } },
       { "DoneOpens", new[] { "Aster è pronto e si apre quando chiudi questa finestra.", "Aster is ready and opens when you close this window.", "Aster ist bereit und startet, wenn du dieses Fenster schließt.", "Aster est prêt et s’ouvre à la fermeture de cette fenêtre.", "Aster está listo y se abre al cerrar esta ventana.", "Aster готов и запустится, когда вы закроете это окно." } },
       { "BusyInfo", new[] { "Windows stava installando qualcos’altro e non ha finito in tempo (errore 1618). Riprova tra un minuto.", "Windows was installing something else and didn’t finish in time (error 1618). Try again in a minute.", "Windows hat gerade etwas anderes installiert und wurde nicht rechtzeitig fertig (Fehler 1618). Versuch es in einer Minute erneut.", "Windows installait autre chose et n’a pas terminé à temps (erreur 1618). Réessayez dans une minute.", "Windows estaba instalando otra cosa y no terminó a tiempo (error 1618). Vuelve a intentarlo en un minuto.", "Windows устанавливала что-то другое и не успела закончить (ошибка 1618). Повторите через минуту." } },
       { "BlockedTitle", new[] { "Installato, ma Windows lo blocca", "Installed, but Windows is blocking it", "Installiert, aber Windows blockiert es", "Installé, mais Windows le bloque", "Instalado, pero Windows lo bloquea", "Установлен, но Windows его блокирует" } },
@@ -1395,7 +1397,6 @@ namespace Aster.Setup {
         "Aster установлен, но помощника геймпада для окон администратора подготовить не удалось ({0}). Геймпад работает как раньше." } },
       { "SayAccess", new[] { "Così ti seguo ovunque.", "This way I can follow you everywhere.", "So kann ich dir überallhin folgen.", "Comme ça, je vous suis partout.", "Así te sigo a todas partes.", "Так я буду с вами везде." } },
       { "SayShortcuts", new[] { "Dove vuoi trovarmi?", "Where do you want to find me?", "Wo willst du mich finden?", "Où voulez-vous me trouver ?", "¿Dónde quieres encontrarme?", "Где вам удобнее меня находить?" } },
-      { "SayKeep", new[] { "Lascio qui le tue cose?", "Shall I leave your things here?", "Soll ich deine Sachen hierlassen?", "Je laisse vos affaires ici ?", "¿Dejo aquí tus cosas?", "Оставить ваши вещи здесь?" } },
       { "SayHalfway", new[] { "Sono a metà.", "Halfway there.", "Die Hälfte ist geschafft.", "J’en suis à la moitié.", "Voy por la mitad.", "Половина готова." } },
       { "SayAlmost", new[] { "Ci sono quasi.", "Almost done.", "Gleich fertig.", "J’y suis presque.", "Ya casi está.", "Почти готово." } },
       { "SayHalfwayRemoved", new[] { "Metà valigia è fatta.", "Half packed.", "Halb gepackt.", "La valise est à moitié faite.", "Media maleta hecha.", "Половина собрана." } },
@@ -1415,23 +1416,13 @@ namespace Aster.Setup {
       { "UninstallWindow", new[] { "Disinstallazione di Aster", "Uninstall Aster", "Aster deinstallieren", "Désinstallation d’Aster", "Desinstalación de Aster", "Удаление Aster" } },
       { "UninstallTitle", new[] { "Disinstalla Aster", "Uninstall Aster", "Aster deinstallieren", "Désinstaller Aster", "Desinstalar Aster", "Удалить Aster" } },
       { "UninstallText", new[] { "Aster verrà rimosso da questo PC. Se è aperto, verrà chiuso.", "Aster will be removed from this PC. If it’s open, it will be closed.", "Aster wird von diesem PC entfernt. Ist es geöffnet, wird es geschlossen.", "Aster va être supprimé de ce PC. S’il est ouvert, il sera fermé.", "Aster se quitará de este PC. Si está abierto, se cerrará.", "Aster будет удалён с этого компьютера. Если он открыт, он закроется." } },
-      { "KeepData", new[] { "Mantieni i dati per le installazioni future", "Keep my data for future installations",
-        "Meine Daten für spätere Installationen behalten", "Conserver mes données pour une prochaine installation",
-        "Conservar mis datos para futuras instalaciones", "Сохранить данные для будущих установок" } },
-      { "KeepDataOn", new[] {
-        "Impostazioni, copertine, accessi e giochi installati da Aster restano su questo PC: li ritroverai se reinstalli Aster.",
-        "Your settings, artwork, sign-ins and the games Aster installed stay on this PC, ready if you install Aster again.",
-        "Einstellungen, Cover, Anmeldungen und die von Aster installierten Spiele bleiben auf diesem PC, falls du Aster wieder installierst.",
-        "Vos réglages, illustrations, connexions et les jeux installés par Aster restent sur ce PC, prêts si vous réinstallez Aster.",
-        "Tus ajustes, carátulas, inicios de sesión y los juegos instalados por Aster se quedan en este PC, listos si vuelves a instalar Aster.",
-        "Настройки, обложки, входы в аккаунты и игры, установленные через Aster, останутся на компьютере на случай, если вы снова установите Aster." } },
-      { "KeepDataOff", new[] {
-        "Verranno eliminati anche impostazioni, copertine, accessi salvati e i giochi installati da Aster nella sua cartella. Non si potranno recuperare.",
-        "Your settings, artwork, saved sign-ins and the games Aster installed in its folder will be deleted too. They can’t be recovered.",
-        "Auch Einstellungen, Cover, gespeicherte Anmeldungen und die von Aster in seinem Ordner installierten Spiele werden gelöscht. Sie lassen sich nicht wiederherstellen.",
-        "Vos réglages, illustrations, connexions enregistrées et les jeux installés par Aster dans son dossier seront aussi supprimés. Ils ne pourront pas être récupérés.",
-        "También se borrarán tus ajustes, carátulas, inicios de sesión guardados y los juegos instalados por Aster en su carpeta. No se podrán recuperar.",
-        "Также будут удалены настройки, обложки, сохранённые входы и игры, установленные Aster в свою папку. Восстановить их будет нельзя." } },
+      { "UninstallData", new[] {
+        "Verrà eliminato anche tutto ciò che Aster ha creato o scaricato: impostazioni, copertine, accessi salvati e i giochi nella sua cartella. Non si potrà recuperare.",
+        "Everything Aster made or downloaded will be deleted too: settings, artwork, saved sign-ins and the games in its folder. It can’t be recovered.",
+        "Auch alles, was Aster erstellt oder heruntergeladen hat, wird gelöscht: Einstellungen, Cover, gespeicherte Anmeldungen und die Spiele in seinem Ordner. Es lässt sich nicht wiederherstellen.",
+        "Tout ce qu’Aster a créé ou téléchargé sera aussi supprimé : réglages, illustrations, connexions enregistrées et les jeux dans son dossier. Rien ne pourra être récupéré.",
+        "También se borrará todo lo que Aster ha creado o descargado: ajustes, carátulas, inicios de sesión guardados y los juegos de su carpeta. No se podrá recuperar.",
+        "Будет удалено и всё, что Aster создал или скачал: настройки, обложки, сохранённые входы и игры в его папке. Восстановить это будет нельзя." } },
       { "Uninstall", new[] { "Disinstalla", "Uninstall", "Deinstallieren", "Désinstaller", "Desinstalar", "Удалить" } },
       { "RemovingTitle", new[] { "Disinstallazione in corso", "Uninstalling Aster", "Aster wird deinstalliert", "Désinstallation en cours", "Desinstalando Aster", "Идёт удаление" } },
       { "RemovingInfo", new[] { "Aster sta togliendo i suoi file da questo PC.", "Aster is removing its files from this PC.",
@@ -1445,10 +1436,6 @@ namespace Aster.Setup {
         "Si te detienes ahora, Windows deja Aster como estaba.", "Если остановить сейчас, Windows оставит Aster как было." } },
       { "RemovedTitle", new[] { "Aster è stato disinstallato", "Aster has been uninstalled", "Aster wurde deinstalliert", "Aster a été désinstallé",
         "Aster se ha desinstalado", "Aster удалён" } },
-      { "RemovedKept", new[] { "I tuoi dati sono rimasti su questo PC: li ritroverai se reinstalli Aster.",
-        "Your data is still on this PC, ready if you install Aster again.", "Deine Daten sind noch auf diesem PC, falls du Aster wieder installierst.",
-        "Vos données sont toujours sur ce PC, prêtes si vous réinstallez Aster.", "Tus datos siguen en este PC, listos si vuelves a instalar Aster.",
-        "Ваши данные остались на компьютере на случай, если вы снова установите Aster." } },
       { "RemovedAll", new[] { "Sono stati eliminati anche tutti i dati di Aster.", "All of Aster’s data has been deleted too.",
         "Auch alle Daten von Aster wurden gelöscht.", "Toutes les données d’Aster ont aussi été supprimées.",
         "También se han borrado todos los datos de Aster.", "Все данные Aster тоже удалены." } },
@@ -1659,8 +1646,8 @@ namespace Aster.Setup {
   }
 
   // Aster in Windows Settings → Apps. Windows Installer's own entry is hidden (ARPSYSTEMCOMPONENT, set by the
-  // transform Build.ps1 makes); this one starts a copy of this setup with /uninstall, so uninstalling asks whether
-  // to keep the data. The copy lives next to the installer cache, in Common Files\Aster.
+  // transform Build.ps1 makes); this one starts a copy of this setup with /uninstall, so uninstalling removes
+  // the data too. The copy lives next to the installer cache, in Common Files\Aster.
   internal static class Registration {
     private const string Key = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Aster";
     internal static string Folder {
@@ -2059,7 +2046,9 @@ namespace Aster.Setup {
         "<AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><ExecutionTimeLimit>PT35M</ExecutionTimeLimit>" +
         "<Priority>4</Priority><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>\n" +
         "<Actions Context=\"Author\"><Exec><Command>" + exe + "</Command><Arguments>--setup-pad-task</Arguments></Exec></Actions>\n</Task>\n";
-      string file = Path.Combine(Path.GetTempPath(), "aster-setup-controller-" + Guid.NewGuid().ToString("N") + ".xml");
+      // Not in the player's Temp: a program could change it before schtasks reads it and get its own task.
+      Directory.CreateDirectory(Registration.Folder);
+      string file = Path.Combine(Registration.Folder, "aster-setup-controller-" + Guid.NewGuid().ToString("N") + ".xml");
       File.WriteAllText(file, xml, Encoding.Unicode);
       try { Run("/Create /F /TN \"" + Name + "\" /XML \"" + file + "\""); }
       finally { try { File.Delete(file); } catch (Exception) { } }
@@ -2362,9 +2351,8 @@ namespace Aster.Setup {
     }
   }
 
-  // Uninstalling: close Aster, remove the program with Windows Installer, and, if asked, everything Aster made.
+  // Uninstalling: close Aster, remove the program with Windows Installer, and everything Aster made or downloaded.
   internal sealed class Removal {
-    internal bool KeepData;
     // The user's AppData folders (Local and Roaming), from the copy that runs as the user.
     internal readonly string Local, Roaming;
     // The name the first copy of the setup answers to; null when there is none.
@@ -2375,15 +2363,15 @@ namespace Aster.Setup {
     internal bool Undone;
     private const string Identifier = "com.lozazamastro.aster";
 
-    internal Removal(bool keep, string local, string roaming) {
+    internal Removal(string local, string roaming) {
       foreach (var folder in new[] { local, roaming })
         if (String.IsNullOrEmpty(folder) || !Path.IsPathRooted(folder) || folder.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
           throw new ArgumentException(Lang.Get("InvalidFolder"));
-      KeepData = keep; Local = Path.GetFullPath(local); Roaming = Path.GetFullPath(roaming);
+      Local = Path.GetFullPath(local); Roaming = Path.GetFullPath(roaming);
     }
 
-    internal static Removal ForCurrentUser(bool keep) {
-      return new Removal(keep, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+    internal static Removal ForCurrentUser() {
+      return new Removal(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
     }
 
@@ -2422,18 +2410,17 @@ namespace Aster.Setup {
       try { ControllerAccess.Remove(); } catch (Exception) { }
       ControllerAccess.Forget();
       Registration.Forget();
-      if (KeepData) progress(-1); else step("StepData");
+      step("StepData");
       // Before the data that says which games they are.
       System.Collections.Generic.List<string> rest = null;
       try { rest = HandOff == null ? Traces.Clean(traces) : Traces.Ask(Local, HandOff); } catch (Exception) { }
       if (rest != null) Left.AddRange(rest); else Undone = Traces.Noted(Local);
-      if (!KeepData)
-        foreach (var folder in DataFolders()) {
-          // The few files that say what is still to be put back stay, for the next uninstall. Nothing else does.
-          bool noted = Undone && folder.Equals(Path.Combine(Local, "Aster"), StringComparison.OrdinalIgnoreCase);
-          if (noted ? !Traces.DeleteAllButNotes(folder) : !Files.Delete(folder, 12)) Left.Add(folder);
-        }
-      try { UbisoftRecords.Forget(KeepData); } catch (Exception) { }
+      foreach (var folder in DataFolders()) {
+        // The few files that say what is still to be put back stay, for the next uninstall. Nothing else does.
+        bool noted = Undone && folder.Equals(Path.Combine(Local, "Aster"), StringComparison.OrdinalIgnoreCase);
+        if (noted ? !Traces.DeleteAllButNotes(folder) : !Files.Delete(folder, 12)) Left.Add(folder);
+      }
+      try { UbisoftRecords.Forget(); } catch (Exception) { }
       return result;
     }
 
@@ -2509,7 +2496,7 @@ namespace Aster.Setup {
     private const int Patience = 240000;
     // What says which changes there are, for each part of --leave.
     private static readonly string[] Notes = { "optiscaler.json", "nvidia-dlss.json", "audio-control.json", "device-sounds-windows.txt", "power-mode-before.txt", "main-display-before.txt",
-      "game-hdr-before.txt", "power-limit.json" };
+      "game-hdr-before.txt", "power-limit.json", "epic-overlay.json" };
     private readonly string folder, root, request;
     private EventWaitHandle go, done;
 
@@ -2666,7 +2653,7 @@ namespace Aster.Setup {
     private static bool Same(object recorded, string folder) { return Plain(recorded as string).Equals(folder, StringComparison.OrdinalIgnoreCase); }
 
     /// <summary>A game that is still there, or on a drive that is not connected, keeps its record: Connect starts it.</summary>
-    internal static void Forget(bool keep) {
+    internal static void Forget() {
       using (var wide = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64))
       using (var narrow = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry32)) {
         using (var notes = wide.OpenSubKey(Notes, true)) {
@@ -2695,7 +2682,7 @@ namespace Aster.Setup {
             } catch (Exception) { }
           }
         }
-        if (!keep) wide.DeleteSubKeyTree(Notes, false);
+        wide.DeleteSubKeyTree(Notes, false);
         Registration.ForgetEmpty(wide, Notes);
       }
     }

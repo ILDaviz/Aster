@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import { api, isTauri } from "./api";
 
 /** Request 145: Andrea sees the Control Center open and close in jerks on his TV with the pad, while the

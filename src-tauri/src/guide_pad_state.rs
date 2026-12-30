@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 use crate::pad_battery::PadBattery;
 use serde::Serialize;
 
@@ -58,6 +59,42 @@ impl PadState {
     }
 }
 
+/// Another program (DS4Windows and the like) shows the same pad to Windows as an Xbox one too: both report the same
+/// buttons at the same moment. Told from two players by what happens at each press.
+#[cfg(windows)]
+#[derive(Default)]
+pub(super) struct Echo { since: Option<std::time::Instant>, matched: bool, doubled: bool }
+
+#[cfg(windows)]
+impl Echo {
+    /// `own`: the buttons down on the pads that are not Xbox ones. `same`: an Xbox pad has exactly those down.
+    pub(super) fn sample(&mut self, now: std::time::Instant, own: u32, same: bool) {
+        if own == 0 { (self.since, self.matched) = (None, false); return; }
+        let since = *self.since.get_or_insert(now);
+        if same { (self.matched, self.doubled) = (true, true); }
+        else if !self.matched && now.saturating_duration_since(since) > std::time::Duration::from_millis(120) { self.doubled = false; }
+    }
+    pub(super) fn doubled(&self) -> bool { self.doubled }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn a_pad_shown_twice_is_told_from_a_second_player() {
+    let start = std::time::Instant::now();
+    let at = |ms| start + std::time::Duration::from_millis(ms);
+    let mut echo = Echo::default();
+    echo.sample(at(0), 1, false);
+    echo.sample(at(16), 1, true);
+    echo.sample(at(400), 3, false);
+    assert!(echo.doubled());
+    // The next press is of one pad alone.
+    echo.sample(at(500), 0, false);
+    echo.sample(at(516), 1, false);
+    assert!(echo.doubled());
+    echo.sample(at(700), 1, false);
+    assert!(!echo.doubled());
+}
+
 impl PadIdentity {
     pub(super) fn touchpad_view(&self) -> bool {
         matches!(self.model, Some("dualshock4" | "dualsense"))
@@ -77,6 +114,13 @@ impl PadIdentity {
     pub(super) fn becomes_xbox(&self) -> bool {
         !self.r#virtual && (self.family != "xbox" || self.model == Some("steam-controller"))
     }
+
+    /// A pad the Xbox app and Windows read by themselves. Steam's own stays still outside its games.
+    #[cfg(windows)]
+    pub(super) fn native_xbox(&self) -> bool { self.family == "xbox" && !matches!(self.model, Some("steam-virtual" | "steam-controller")) }
+
+    #[cfg(windows)]
+    pub(super) fn playstation(&self) -> bool { !self.r#virtual && self.family == "playstation" }
 
     #[cfg(windows)]
     pub(super) fn physical_dualsense(&self) -> bool {
@@ -153,6 +197,7 @@ impl PadIdentity {
     pub(super) fn battery_target(
         &self,
         xinput_slot: Option<u32>,
+        path: Option<&str>,
         read_sdl: impl FnOnce() -> (bool, Option<PadBattery>),
     ) -> Option<crate::pad_battery::Target> {
         if self.r#virtual { return None; }
@@ -161,7 +206,7 @@ impl PadIdentity {
         if !wired && hardware.is_none() && xinput_slot.is_none() && reported_power.is_none() {
             return None;
         }
-        Some(crate::pad_battery::Target { id: self.id, hardware, xinput_slot, wired, reported_power })
+        Some(crate::pad_battery::Target { id: self.id, hardware, path: path.map(str::to_owned), xinput_slot, wired, reported_power })
     }
 }
 

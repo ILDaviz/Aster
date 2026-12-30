@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 //! The volume in Gaming Mode (Andrea, 14 Dec).
 //!
 //! Without Explorer nobody answers the keyboard's volume keys and nobody shows the level. While
@@ -97,6 +98,7 @@ mod live {
             input.r#type = INPUT_KEYBOARD;
             input.Anonymous.ki.wVk = code;
             input.Anonymous.ki.dwFlags = if up { KEYEVENTF_KEYUP } else { 0 };
+            input.Anonymous.ki.dwExtraInfo = crate::steam_keys::OURS;
             input
         };
         let inputs: Vec<INPUT> = (0..presses).flat_map(|_| [key(false), key(true)]).collect();

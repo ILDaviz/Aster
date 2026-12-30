@@ -1,5 +1,6 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore, type RefObject } from "react";
 import { isTauri } from "./api";
 import type { RadeonScale } from "./components/amdControls";
 import { errorText, t } from "./i18n";
@@ -47,6 +48,8 @@ function publish(next: OpenSenseStatus) {
 
 function refresh(): Promise<void> {
   if (!isTauri) { if (!status) publish(sample()); return Promise.resolve(); }
+  // What is being written answers with the laptop's new state by itself.
+  if (writing) return writing;
   return reading ??= (async () => {
     const asked = turn;
     const next = await invoke<OpenSenseStatus>("opensense_status").catch((error): OpenSenseStatus =>
@@ -79,25 +82,28 @@ function change(next: Change, patch: Partial<Controls>) {
   })().finally(() => { writing = undefined; });
 }
 
-/** Temperatures and speeds are read again every two seconds, only while someone looks at them. */
-export function useOpenSense(live: boolean) {
+/** Temperatures and speeds are read again every two seconds, only while someone looks at them. Over a game the
+ *  Control Center is a window of its own: `host` tells which one is looked at. */
+export function useOpenSense(host: RefObject<HTMLElement | null>) {
   const now = useSyncExternalStore(subscribe, () => status);
   useEffect(() => {
     void refresh();
-    if (!live) return;
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 2000);
+    const timer = window.setInterval(() => { if (!(host.current?.ownerDocument ?? document).hidden) void refresh(); }, 2000);
     return () => window.clearInterval(timer);
-  }, [live]);
+  }, [host]);
   return now;
 }
 
-export const FAN_MODES = [["Auto", "Automatic"], ["Max", "Maximum"], ["Custom", "Manual"]] as const;
-export const setFanMode = (value: string) => change({ kind: "fanMode", value }, { fanMode: value });
+const FAN_MODES = [["Auto", "Automatic"], ["Max", "Maximum"], ["Custom", "Manual"]] as const;
 
 const COLORS = [["#FFFFFF", "White"], ["#FF0000", "Red"], ["#FF6A00", "Orange"], ["#FFD500", "Yellow"], ["#00FF00", "Green"], ["#00E5FF", "Light blue"],
   ["#0040FF", "Blue"], ["#8000FF", "Purple"], ["#FF00A0", "Pink"]] as const;
 const MODES: Record<string, string> = { Quiet: "Quiet", Balanced: "Balanced", Performance: "Performance", Turbo: "Turbo", Eco: "Eco",
-  Hybrid: "Hybrid", Discrete: "Dedicated graphics only", Automatic: "Automatic", Left: "Left", Right: "Right", Up: "Upward", Down: "Downward", Wave: "Waves" };
+  Hybrid: "Hybrid", Discrete: "Dedicated graphics only", Automatic: "Automatic", Left: "Left", Right: "Right", Up: "Upward", Down: "Downward",
+  Wave: "Waves", MotionPoint: "Motion point", ZoomIn: "Zoom in", Raindrop: "Raindrops", RowWave: "Row wave", PingPong: "Ping-pong", LightShow: "Light show",
+  FollowOperatingMode: "Follows the operating mode", PerKey: "Key by key", LightBar: "Light bar", FrontLightBar: "Front light bar", LeftLightBar: "Left light bar",
+  RightLightBar: "Right light bar", RearLightBar: "Rear light bar", TurboKey: "Turbo key", ModeKey: "Mode key", CoverLogo: "Lid logo", BaseLogo: "Base logo",
+  MagKey: "MagForce keys" };
 const named = (value: string) => t(MODES[value] ?? words(value));
 /** «LightBar» and «Gpu2» as they are read. */
 function words(value: string) { return value.replace(/^Cpu$/, "CPU").replace(/^Gpu/, "GPU ").replace(/([a-z])([A-Z])/g, "$1 $2").trim(); }
@@ -123,14 +129,14 @@ export function openSenseControls(now: OpenSenseStatus | undefined): OpenSenseCo
   };
   const pick = (id: string, group: OpenSenseGroup, label: string, choice: Pick | null, kind: string, patch: (value: string) => Partial<Controls>,
     target: Partial<Change> = {}): OpenSenseControl[] => choice ? [{ id, group, label, kind: "choice", value: choice.value,
-    options: choice.options.map((id) => ({ id, label: named(id) })), select: (value) => change({ kind, value, ...target }, patch(value)) }] : [];
+    options: choice.options.map((id) => ({ id, label: named(id) })), select: (value) => { if (value !== choice.value) change({ kind, value, ...target }, patch(value)); } }] : [];
 
   const boosts = own.fanMode !== "Custom" ? [] : own.boosts.flatMap((fan): OpenSenseControl[] => {
     const patch = (next: Partial<typeof fan>) => ({ boosts: own.boosts.map((entry) => entry.id === fan.id ? { ...entry, ...next } : entry) });
     return [
-      level("opensense:boost:" + fan.id, "fans", t("{name} fan boost", { name: words(fan.id) }), fan.percent, [0, 100, 10], "%",
+      level("opensense:boost:" + fan.id, "fans", t("{name} fan boost", { name: named(fan.id) }), fan.percent, [0, 100, 10], "%",
         (percent) => change({ kind: "fanBoost", fan: fan.id, value: percent }, patch({ percent, curve: false }))),
-      { id: "opensense:curve:" + fan.id, group: "fans", label: t("{name} fan follows its curve", { name: words(fan.id) }), kind: "toggle", checked: fan.curve,
+      { id: "opensense:curve:" + fan.id, group: "fans", label: t("{name} fan follows its curve", { name: named(fan.id) }), kind: "toggle", checked: fan.curve,
         set: (curve) => change({ kind: "fanCurve", fan: fan.id, value: curve }, patch({ curve })) },
     ];
   });
@@ -151,7 +157,7 @@ export function openSenseControls(now: OpenSenseStatus | undefined): OpenSenseCo
         (effect) => patch({ effect }), target) : []),
       ...(color ? [{ id: id("color"), group: "lights" as const, label: label("Light color"), kind: "choice" as const, value: color,
         options: [...(COLORS.some(([known]) => known === color) ? [] : [{ id: color, label: color }]), ...COLORS.map(([id, name]) => ({ id, label: t(name) }))],
-        select: (value: string) => change({ kind: "lightColor", value, ...target }, patch({ color: value })) }] : []),
+        select: (value: string) => { if (value !== color) change({ kind: "lightColor", value, ...target }, patch({ color: value })); } }] : []),
       ...(light.random !== null ? [{ id: id("random"), group: "lights" as const, label: label("Random colors"), kind: "toggle" as const, checked: light.random,
         set: (random: boolean) => change({ kind: "lightRandom", value: random, ...target }, patch({ random })) }] : []),
       ...(light.speed ? [level(id("speed"), "lights", label("Effect speed"), light.speed[0], [light.speed[1], light.speed[2], 1], "",
@@ -165,12 +171,13 @@ export function openSenseControls(now: OpenSenseStatus | undefined): OpenSenseCo
     ...pick("opensense:operating", "fans", t("Operating mode"), own.operatingMode, "operatingMode",
       (value) => ({ operatingMode: { value, options: own.operatingMode?.options ?? [] } })),
     ...(own.fanMode !== null ? [{ id: "opensense:fans", group: "fans" as const, label: t("Fan mode"), kind: "choice" as const, value: own.fanMode,
-      options: FAN_MODES.map(([id, label]) => ({ id, label: t(label) })), select: setFanMode }] : []),
+      options: FAN_MODES.map(([id, label]) => ({ id, label: t(label) })),
+      select: (value: string) => { if (value !== own.fanMode) change({ kind: "fanMode", value }, { fanMode: value }); } }] : []),
     ...boosts,
     ...(own.fanMode === "Auto" ? toggle("fans", "antiThrottle", "Speed up near the heat limit") : []),
     ...toggle("fans", "coolBoost", "CoolBoost"),
     ...(own.dustDefender !== null ? [{ id: "opensense:dust", group: "fans" as const, label: t("Clean the fans"), kind: "action" as const,
-      detail: own.dustDefender ? t("Cleaning…") : undefined, confirm: t("The fans run backwards for a moment. Press again to start."),
+      detail: own.dustDefender ? t("Cleaning…") : undefined, confirm: t("The fans will run backwards for a moment to clear the dust. Press again to start."),
       run: () => change({ kind: "dustDefender" }, { dustDefender: true }) }] : []),
     ...lights,
     ...toggle("lights", "backlightAutoOff", "Turn the keyboard light off when idle"),
@@ -184,7 +191,7 @@ export function openSenseControls(now: OpenSenseStatus | undefined): OpenSenseCo
     ...pick("opensense:gpu", "power", t("Graphics mode"), own.gpuMode, "gpuMode", (value) => ({ gpuMode: { value, options: own.gpuMode?.options ?? [] } })),
     ...toggle("power", "bootAnimation", "Startup animation and sound"),
     ...toggle("power", "calibration", "Battery calibration",
-      t("The battery charges, empties and charges again. It takes hours with the charger plugged in. Press again to start.")),
+      t("The battery will charge, empty and charge again. It will take a few hours with the charger plugged in. Press again to start.")),
   ];
 }
 
@@ -198,8 +205,16 @@ export function openSenseReadings(now: OpenSenseStatus | undefined) {
   return [reading("Cpu", "CPU", live.cpu, false), reading("Gpu", "GPU", live.gpu, live.gpuAsleep)];
 }
 
+export const fanModeName = (now: OpenSenseStatus) => {
+  const label = FAN_MODES.find(([id]) => id === now.controls?.fanMode)?.[1];
+  return label && t(label);
+};
+
 /** Whether this is a compatible Acer laptop with OpenSense on it. */
-export const useOpenSenseInstalled = () => !!useOpenSense(false)?.installed;
+export function useOpenSenseInstalled() {
+  useEffect(() => { void refresh(); }, []);
+  return useSyncExternalStore(subscribe, () => !!status?.installed);
+}
 
 /** A sample laptop for the browser preview (npm run dev). */
 function sample(): OpenSenseStatus {

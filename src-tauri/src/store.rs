@@ -22,12 +22,17 @@ pub struct Sources {
     pub ea: bool,
     pub battlenet: bool,
     pub itch: bool,
+    /// PC recompilations installed with RecompLauncher.
+    pub recomp: bool,
+    pub hydra: bool,
+    pub kryoto: bool,
+    pub ascendara: bool,
 }
 
 impl Default for Sources {
     fn default() -> Self {
         Sources { steam: true, epic: true, gog: true, xbox: true, ubisoft: true,
-            amazon: true, ea: true, battlenet: true, itch: true }
+            amazon: true, ea: true, battlenet: true, itch: true, recomp: true, hydra: true, kryoto: true, ascendara: true }
     }
 }
 
@@ -69,6 +74,9 @@ impl Default for Settings {
 pub struct GameMeta {
     pub favorite: bool,
     pub hidden: bool,
+    /// Hidden in Steam, but shown again by the player in Aster (library/steam_hidden.rs).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub steam_hidden_shown: bool,
     /// Minutes Aster measured itself, summed across sessions.
     pub tracked_minutes: u64,
     pub last_played: Option<i64>,
@@ -332,6 +340,10 @@ pub struct ResolvedArt {
     pub aliases: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub emulation_checked: bool,
+    /// The official title a linked game was found under; empty when no catalog has it. None until the search
+    /// has been answered: a search the network cut short is made again (lib.rs, `resolve_art`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub official_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -352,6 +364,12 @@ pub struct Cache {
     pub details: HashMap<u32, serde_json::Value>,
     /// Last good answer from each store account, used when it can't be reached.
     pub owned_steam: Vec<crate::accounts::OwnedSteam>,
+    /// App ids hidden in Steam, as last read (library/steam_hidden.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steam_hidden: Vec<u32>,
+    /// Whose list that is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steam_hidden_account: Option<u32>,
     pub steam_revision: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) steam_catalog_tag: Option<[u8; 16]>,
@@ -494,8 +512,10 @@ impl AppState {
         let path = self.dir.join(USER_FILE);
         let bytes = serde_json::to_vec(user).map_err(|error| error.to_string())?;
         let tmp = path.with_extension("json.tmp");
-        write_through(&tmp, &bytes).and_then(|()| fs::rename(&tmp, path))
-            .map_err(|_| "Could not save changes".into())
+        patiently(|| write_through(&tmp, &bytes)).and_then(|()| patiently(|| fs::rename(&tmp, &path))).map_err(|error| {
+            crate::log::warn(&format!("saved data: not written ({error})"));
+            "Could not save changes".into()
+        })
     }
 
     /// Several saves close together become one: the file grows with the library (15 MB for a thousand games), and
@@ -893,6 +913,18 @@ mod tests {
 
 /// Writes through a temp file so a crash mid-write never truncates the original.
 /// Flushed to the disk before it takes the original's place: a power cut must not leave an empty file.
+/// An antivirus or a backup can hold a file for a moment right after it is written: that is waited for, up to a second.
+fn patiently(mut work: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    for wait in [20, 40, 80, 160, 300, 400] {
+        match work() {
+            // Access denied, in use by another program, partly locked.
+            Err(error) if matches!(error.raw_os_error(), Some(5 | 32 | 33)) => std::thread::sleep(Duration::from_millis(wait)),
+            done => return done,
+        }
+    }
+    work()
+}
+
 fn write_through(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut file = fs::File::create(path)?;
@@ -905,7 +937,7 @@ pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut name = path.as_os_str().to_owned();
     name.push(".aster-new");
     let fresh = PathBuf::from(name);
-    let written = write_through(&fresh, bytes).and_then(|()| fs::rename(&fresh, path));
+    let written = write_through(&fresh, bytes).and_then(|()| patiently(|| fs::rename(&fresh, path)));
     if written.is_err() { let _ = fs::remove_file(&fresh); }
     written
 }
@@ -919,7 +951,8 @@ fn write_bytes(path: &Path, bytes: &[u8]) {
     // The large cache can be rebuilt and is written often; what the player made can't, however large it is.
     let rebuilt = bytes.len() >= 1024 * 1024 && path.file_name().is_some_and(|name| name == CACHE_FILE);
     let written = if rebuilt { fs::write(&tmp, bytes) } else { write_through(&tmp, bytes) };
-    if written.is_ok() {
-        let _ = fs::rename(&tmp, path);
+    if let Err(error) = written.and_then(|()| patiently(|| fs::rename(&tmp, path))) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        crate::log::warn(&format!("saved data: {name} not written ({error})"));
     }
 }

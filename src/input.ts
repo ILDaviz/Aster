@@ -169,7 +169,8 @@ export function setHomeHandler(handler: () => void) {
   onHome = handler;
 }
 
-/** Andrea, 14 Dec: on a DualSense the haptics follow the interface sounds, on the side the focus moved to. */
+/** Andrea, 14 Dec: on a DualSense the haptics follow the interface sounds, on the side the focus moved to. 30 Dec: the
+ *  2026 Steam Controller feels the same ones. */
 const HAPTIC_CUES: Partial<Record<Action, string>> = {
   left: "left", right: "right", up: "up", down: "down", lb: "tabLeft", lt: "tabLeft", rb: "tabRight", rt: "tabRight",
   // Andrea, 14 Dec: «prende solo i pulsanti di movimento, tutto il resto aptici zero».
@@ -178,14 +179,23 @@ const HAPTIC_CUES: Partial<Record<Action, string>> = {
 /** Andrea, 14 Dec: Settings › System has a switch for it, on unless turned off. */
 let hapticsOn = true;
 export function setPadHaptics(on: boolean) { hapticsOn = on; }
+export const padHapticsOn = () => hapticsOn;
+const feels = () => padProfile.family === "playstation" || padProfile.model === "steam-controller-2";
+/** The pad vibrates more and more while a button is held, as far as the ring around it is. Returns the way to stop. */
+export function feelHold(started: number, length: number) {
+  if (!hapticsOn || device !== "pad" || !feels() || !("__TAURI_INTERNALS__" in window)) return undefined;
+  const tell = (from: number, length: number) => void import("@tauri-apps/api/core").then(({ invoke }) => invoke("pad_hold", { from, length })).catch(() => {});
+  tell(Math.min(1, Math.max(0, performance.now() - started) / length), length);
+  return () => tell(0, 0);
+}
 declare module "./types" {
   interface AsterSettings {
-    /** Haptic feedback on a DualSense while moving through the interface; on when absent. */
+    /** Haptic feedback on a DualSense or a 2026 Steam Controller while moving through the interface; on when absent. */
     padHaptics?: boolean;
   }
 }
 function sendHaptic(cue: string | null | undefined) {
-  if (!cue || !hapticsOn || device !== "pad" || padProfile.family !== "playstation" || !("__TAURI_INTERNALS__" in window)) return;
+  if (!cue || !hapticsOn || device !== "pad" || !feels() || !("__TAURI_INTERNALS__" in window)) return;
   void import("@tauri-apps/api/core").then(({ invoke }) => invoke("pad_haptic", { direction: cue })).catch(() => {});
 }
 /** Andrea, 14 Dec: «mancano effetti aptici per un sacco di azioni»: menus that open and close, switches,
@@ -345,6 +355,14 @@ function followBack(now: number) {
 
 // ---- Which device -------------------------------------------------------
 
+let feltHold: HomeHold | undefined, stopHold: (() => void) | undefined;
+homeListeners.add(() => {
+  if (feltHold === homeHold) return;
+  feltHold = homeHold;
+  stopHold?.();
+  stopHold = homeHold && feelHold(homeHold.started, HOME_HOLD_MS);
+});
+
 /** Keyboard and pointer use the same hints. The most recent pad input supplies the controller profile. */
 export type Device = "pad" | "keys";
 let device: Device = "pad";
@@ -367,6 +385,11 @@ function subscribeDevice(notify: () => void) {
 
 export function usePadProfile(): PadProfile {
   return useSyncExternalStore(subscribeDevice, () => padProfile);
+}
+
+/** A real controller is connected. */
+export function usePadConnected() {
+  return useSyncExternalStore(subscribeDevice, () => !!nativeState?.available && nativeState.pads.some((pad) => !pad.virtual) || padOwnership.owner !== null);
 }
 
 export function usePadFamily() {
@@ -489,6 +512,8 @@ export type NativeNavigationSample = {
   panel_ticket?: number;
   /** A Home chord is in progress on this pad: its buttons and triggers are left out of the sample. */
   home_chord?: boolean;
+  /** Steam repeats this pad with keys and a mouse of its own. */
+  steam_echo?: boolean;
 };
 type NavigationGamepad = Pick<Gamepad, "index" | "connected" | "mapping"> & {
   homeChord?: boolean;
@@ -531,15 +556,21 @@ export function setNativeNavigation(samples: readonly NativeNavigationSample[]) 
   }));
 }
 
-/** What Steam's Desktop layout repeats of a Steam Controller press. Nothing without one. */
-const steamEcho = createPadEcho();
-const isSteamController = (id: number) => !!nativeState?.available
-  && nativeState.pads.some(pad => pad.id === id && !pad.virtual && pad.model === "steam-controller");
+/** What Steam's Desktop layout repeats of a Steam Controller press. Nothing without one, or with Steam closed: the
+ *  keyboard and the mouse are the player's. */
+let steamEcho = createPadEcho(), steamRepeats = false;
 function sampleSteamController(samples: readonly NativeNavigationSample[]) {
+  const repeats = samples.some(sample => sample.steam_echo);
+  if (!repeats) {
+    if (steamRepeats) steamEcho = createPadEcho();
+    steamRepeats = false;
+    return;
+  }
+  steamRepeats = true;
   let held = 0;
   const pulls: number[] = [];
-  for (const { id, buttons, axes: [x, y, , , left, right] } of samples) {
-    if (!isSteamController(id)) continue;
+  for (const { steam_echo, buttons, axes: [x, y, , , left, right] } of samples) {
+    if (!steam_echo) continue;
     // The left stick and the triggers. The reader has 20 buttons (steam_controller.rs), so these bits are free.
     const moved = [x < -16_384, x > 16_384, y < -16_384, y > 16_384, left > 4_096, right > 4_096];
     held |= moved.reduce((bits, on, index) => bits | Number(on) << (20 + index), buttons & 0xfffff);
@@ -702,7 +733,7 @@ function fallbackGuide(dashboard: boolean, press: BrowserGuide) {
 const menuPairs = new Map<number, { single: Action; chord: boolean }>();
 const chordHeld = new Set<number>();
 const pendingStick = new Set<number>();
-/* Home + R2 / L2 is the volume, Home + Start the pad's mouse: nothing of a Home chord is navigation, not as a
+/* Home + R2 / L2 is the volume, Home + Start the pad's mouse, Home + B closes the game: nothing of a Home chord is navigation, not as a
    press, not as a repeat and not when it is let go. The native bridge hides the chord itself and says so
    (home_chord); this is the same rule for a pad only the WebView reads. Per pad: the buttons to ignore until
    each has been released. */
@@ -747,6 +778,7 @@ export function useHomeShortcut() {
 /** Outside React: the Home combination in use (0 for the Home button) and the pad last used, for a notice. */
 export const currentHomeShortcut = () => homeShortcut;
 export const currentPadProfile = (): PadProfile => padProfile;
+export const currentDevice = (): Device => device;
 const padInputs = new Map<number, { id: string; buttons: number; axes: number }>();
 
 function recordPadInput(pad: Gamepad, analog: boolean) {
@@ -1115,7 +1147,7 @@ function pollFrame(t: number) {
     if (!h) {
       setDevice("pad");
       // Steam's key for this press arrived first and has already done it.
-      if (nativeState?.pads.some(pad => isSteamController(pad.id)) && steamEcho.pressRepeats(action, t, recentNativeInput?.at)) {
+      if (steamRepeats && steamEcho.pressRepeats(action, t, recentNativeInput?.at)) {
         const lead = leadEntry();
         held.set(action, { since: t, last: t, owner: lead?.repeatPad.current?.(action) ? lead : undefined });
         continue;
@@ -1271,7 +1303,7 @@ function onKey(e: KeyboardEvent) {
   const action = KEYS[e.key] ?? KEYS[e.key.toLowerCase()];
   if (!action) return;
   e.preventDefault();
-  if (!pointerBack && steamEcho.repeats(performance.now(), e.timeStamp)) return;
+  if (steamRepeats && !pointerBack && steamEcho.repeats(performance.now(), e.timeStamp)) return;
   // The mouse stays the active device: hints and focus rings must not jump to the keyboard.
   // Nor does a pad that sends keys of its own (Steam Input's desktop layout, Windows
   // controller mappings): the hints keep showing the pad's buttons.
@@ -1286,7 +1318,7 @@ function onKey(e: KeyboardEvent) {
     repeatingKeys.add(action);
     syncFastNavigation();
   }
-  if (!pointerBack && !e.repeat) steamEcho.key(action, e.timeStamp);
+  if (steamRepeats && !pointerBack && !e.repeat) steamEcho.key(action, e.timeStamp);
   // The mouse's Back button and a replayed Escape have no release to wait for.
   if (action === "b" && !e.repeat && e.isTrusted && !pointerBack && holdBack("keys", e.key)) return;
   dispatch(action, e.repeat, "interface", undefined, pointerBack ? undefined : e.key);
@@ -1425,8 +1457,8 @@ function dropSteamMouse(window: Window, signal: AbortSignal) {
   const drop = (event: MouseEvent) => {
     if (!event.isTrusted) return;
     const pressed = event.type === "pointerdown" || event.type === "mousedown";
-    const echo = event.type === "wheel" ? steamEcho.turns(performance.now())
-      : pressed ? steamEcho.repeats(performance.now(), event.timeStamp)
+    const echo = event.type === "wheel" ? steamRepeats && steamEcho.turns(performance.now())
+      : pressed ? steamRepeats && steamEcho.repeats(performance.now(), event.timeStamp)
       : dropped.has(event.type === "contextmenu" ? 2 : event.button);
     if (pressed) dropped[echo ? "add" : "delete"](event.button);
     if (!echo) return;

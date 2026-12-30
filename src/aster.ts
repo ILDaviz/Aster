@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import type { InterfaceMusicSettings } from "./interfaceMusic";
 import { api, isTauri } from "./api";
 import type { ServiceLinks } from "./serviceLinks";
@@ -5,7 +6,9 @@ import { HOME_MEDIA, musicFolders } from "./homeMedia";
 import { t } from "./i18n";
 import { transitionTheme } from "./themeTransition";
 import { commitSettings, saveSettings, useStore, type View } from "./store";
-import type { AccountsStatus, AsterSettings, BuiltinTab, Game, Settings, TabRule, WidgetId } from "./types";
+import type { AccountsStatus, AsterSettings, BuiltinTab, Game, Settings, TabRule } from "./types";
+
+export { DEFAULT_WIDGETS, visibleWidgets, widgetOrderOf, widgetSettingsVersion } from "./widgetList";
 
 export const BUILTIN_TABS: { id: BuiltinTab; label: string; icon: string; optional?: boolean; required?: boolean }[] = [
   { id: "home", label: "Home", icon: "home" },
@@ -26,25 +29,6 @@ export const BUILTIN_TABS: { id: BuiltinTab; label: string; icon: string; option
   { id: "news", label: "News", icon: "news" },
   { id: "settings", label: "Settings", icon: "settings", required: true },
 ];
-
-export const DEFAULT_WIDGETS: WidgetId[] = ["activity", "weather", "news", "music", "audio", "apps", "notifications", "discord", "steamFriends", "lossless", "opensense"];
-const EARLIER_WIDGETS = DEFAULT_WIDGETS.filter((id) => id !== "lossless" && id !== "opensense");
-export const widgetSettingsVersion = 5;
-export function visibleWidgets(widgets?: WidgetId[], version?: number) {
-  if (!widgets) return DEFAULT_WIDGETS;
-  if ((version ?? 0) >= widgetSettingsVersion) return widgets;
-  const olderDefault = DEFAULT_WIDGETS.slice(0, 6).every((id) => widgets.includes(id));
-  const updated = new Set(widgets);
-  if ((version ?? 0) < 2) {
-    if (widgets.includes("activity")) updated.add("notifications");
-    if (olderDefault) updated.add("discord");
-  }
-  // Migrate only the complete previous default. Keep a custom layout opt-in.
-  if ((version ?? 0) < 3 && EARLIER_WIDGETS.every(id => id === "steamFriends" || updated.has(id))) updated.add("steamFriends");
-  if ((version ?? 0) < 4 && EARLIER_WIDGETS.every(id => updated.has(id))) updated.add("lossless");
-  if (updated.has("lossless") && EARLIER_WIDGETS.every(id => updated.has(id))) updated.add("opensense");
-  return [...updated];
-}
 
 export const DEFAULT_ACCENT = "#FFCF12";
 export const ACCENTS = [

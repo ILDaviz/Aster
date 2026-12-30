@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 //! OpenSense (github.com/archivesteak/opensense): fans, lighting, keyboard and power of Acer gaming laptops.
 //! Aster speaks to its Windows service over the pipe its own app uses: JSON-RPC 2.0, `Content-Length` framed.
 //! Every change reads the settings, alters one value and writes the group back, so what Aster does not know survives.
@@ -10,6 +11,11 @@ use serde_json::{json, Map, Value};
 /// What the service answers when its pipe speaks a language Aster knows (`PROTOCOL_VERSION`).
 const PROTOCOL: i64 = 5;
 const FAN_STEP: i64 = 10;
+/// OpenSense's own first colour.
+const FIRST_COLOR: &str = "#FF3B30";
+/// The service looks at the laptop once a second.
+#[cfg(windows)]
+const NEXT_READING: std::time::Duration = std::time::Duration::from_millis(1200);
 const NOT_READY: &str = "OpenSense is not ready";
 const NOT_OFFERED: &str = "This laptop does not offer this setting";
 const REFUSED: &str = "The laptop refused this change";
@@ -165,9 +171,16 @@ fn allowed_modes(snapshot: &Value) -> Vec<String> {
 }
 
 /// What a light shows: the person's choice, else what it showed when the service started.
-fn light_settings(snapshot: &Value, id: &str) -> Value {
+/// Lights on USB and HID cannot be read: until they are set, this is what OpenSense itself starts from (`LightingSettings.For`),
+/// colours included, because a light is always written whole.
+fn light_settings(snapshot: &Value, info: &Value, id: &str) -> Value {
     [&snapshot["Settings"]["Lighting"]["Devices"][id], &snapshot["Lighting"][id]].into_iter().find(|value| value.is_object())
-        .cloned().unwrap_or_else(|| json!({ "Effect": "Static", "Brightness": 100, "Speed": 5, "Direction": "Right" }))
+        .cloned().unwrap_or_else(|| {
+            let zones = info["Zones"].as_i64().unwrap_or(1).clamp(1, 64) as usize;
+            let top = info["BrightnessLevels"].as_array().and_then(|levels| levels.last()).and_then(Value::as_i64).unwrap_or(100);
+            json!({ "Effect": "Static", "Brightness": top, "Speed": 5, "Direction": "Right", "EffectColor": FIRST_COLOR,
+                "Zones": vec![json!({ "On": true, "Color": FIRST_COLOR }); zones] })
+        })
 }
 
 fn light_info<'a>(snapshot: &'a Value, id: &str) -> Option<&'a Value> {
@@ -188,7 +201,7 @@ fn has_color(info: &Value, effect: &str) -> bool {
 
 fn light(snapshot: &Value, info: &Value) -> Option<Light> {
     let id = text(&info["Id"])?;
-    let now = light_settings(snapshot, &id);
+    let now = light_settings(snapshot, info, &id);
     let effect = text(&now["Effect"]).unwrap_or_else(|| "Static".into());
     let mut effects = names(&Value::Array(info["Effects"].as_array().into_iter().flatten().map(|entry| entry["Effect"].clone()).collect()));
     // Colours key by key are drawn in OpenSense itself.
@@ -236,7 +249,9 @@ fn status_of(snapshot: &Value) -> Status {
             on_ac_power: yes(&latest["OnAcPower"]), battery: latest["Battery"]["Percent"].as_i64(), failsafe: yes(&latest["Failsafe"]),
         });
     }
-    let fans = driven_fans(snapshot);
+    // Quiet and Eco keep the fans on automatic, and so does their cleaning: a choice would do nothing.
+    let held = latest["FanLock"].is_string() || matches!(latest["OperatingMode"].as_str(), Some("Quiet" | "Eco"));
+    let fans = if held { Vec::new() } else { driven_fans(snapshot) };
     let keyboard = |capability: &str, name: &str| yes(&caps["Keyboard"][capability]).then(|| chosen(&keys[name], &reported[name]));
     let usb = if power["UsbCharging"].is_object() { &power["UsbCharging"] } else { &firmware["UsbCharging"] };
     let usb_on = yes(&caps["UsbCharging"]).then(|| yes(&usb["On"]));
@@ -253,7 +268,8 @@ fn status_of(snapshot: &Value) -> Status {
         gpu_mode: yes(&caps["GpuModeSwitch"]).then(|| Pick { value: text(&firmware["GpuMode"]).unwrap_or_default(), options: gpu_modes(caps) }),
         lights: caps["Lights"].as_array().into_iter().flatten().filter_map(|info| light(snapshot, info)).collect(),
         backlight_auto_off: keyboard("BacklightAutoOff", "BacklightAutoOff"),
-        windows_key: keyboard("WindowsKey", "WindowsKey"),
+        // Not known: it works, as OpenSense takes it.
+        windows_key: yes(&caps["Keyboard"]["WindowsKey"]).then(|| keys["WindowsKey"].as_bool().or(reported["WindowsKey"].as_bool()).unwrap_or(true)),
         lcd_overdrive: keyboard("LcdOverdrive", "LcdOverdrive"),
         fn_lock: keyboard("FnLock", "FnLock"),
         charge_limit: yes(&caps["Battery"]["ChargeLimit"]).then(|| chosen(&power["ChargeLimit"], &firmware["ChargeLimit"])),
@@ -376,7 +392,7 @@ fn call_for(snapshot: &Value, change: &Change) -> Result<Call, &'static str> {
 fn lighting_with(snapshot: &Value, id: &str, change: &Change) -> Result<Value, &'static str> {
     let info = light_info(snapshot, id).ok_or(NOT_OFFERED)?;
     let shown = light(snapshot, info).ok_or(NOT_OFFERED)?;
-    let mut own = light_settings(snapshot, id);
+    let mut own = light_settings(snapshot, info, id);
     match change {
         Change::LightEffect { value, .. } if shown.effects.contains(value) => {
             own["Effect"] = value.clone().into();
@@ -457,6 +473,18 @@ mod pipe {
         }
     }
 
+    /// Windows' own words go in the log: they would mean nothing on the widget.
+    fn unheard(error: impl std::fmt::Display) -> String {
+        // Read every two seconds: the same failure is written once.
+        static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+        let (text, mut last) = (error.to_string(), LAST.lock().unwrap_or_else(|held| held.into_inner()));
+        if *last != text {
+            crate::log::warn(&format!("opensense: {text}"));
+            *last = text;
+        }
+        NOT_READY.into()
+    }
+
     pub(super) struct Service { pipe: BufReader<NamedPipeClient>, id: u64 }
 
     impl Service {
@@ -470,7 +498,7 @@ mod pipe {
                     Ok(_) => return Err("Another program is posing as OpenSense".into()),
                     Err(error) if error.raw_os_error() == Some(PIPE_BUSY) => tokio::time::sleep(Duration::from_millis(50)).await,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                    Err(error) => return Err(error.to_string()),
+                    Err(error) => return Err(unheard(error)),
                 }
             }
             Err(NOT_READY.into())
@@ -483,8 +511,7 @@ mod pipe {
         async fn exchange(&mut self, method: &str, params: Value) -> Result<Value, String> {
             self.id += 1;
             let message = frame(&json!({ "jsonrpc": "2.0", "id": self.id, "method": method, "params": params }));
-            let io = |error: std::io::Error| error.to_string();
-            self.pipe.get_mut().write_all(&message).await.map_err(io)?;
+            self.pipe.get_mut().write_all(&message).await.map_err(unheard)?;
             loop {
                 // Its events come on the same pipe: they have no id.
                 let answer = read_message(&mut self.pipe).await?;
@@ -507,15 +534,15 @@ mod pipe {
         let mut length = None;
         for _ in 0..32 {
             let mut line = Vec::new();
-            let read = (&mut *pipe).take(8 * 1024).read_until(b'\n', &mut line).await.map_err(|error| error.to_string())?;
+            let read = (&mut *pipe).take(8 * 1024).read_until(b'\n', &mut line).await.map_err(unheard)?;
             if read == 0 || !line.ends_with(b"\n") { return Err(NOT_READY.into()); }
             let line = String::from_utf8_lossy(&line);
             let line = line.trim_end();
             if line.is_empty() {
                 let length = length.filter(|length| *length <= MAX_MESSAGE).ok_or(NOT_READY)?;
                 let mut body = Vec::new();
-                (&mut *pipe).take(length).read_to_end(&mut body).await.map_err(|error| error.to_string())?;
-                return serde_json::from_slice(&body).map_err(|error| error.to_string());
+                (&mut *pipe).take(length).read_to_end(&mut body).await.map_err(unheard)?;
+                return serde_json::from_slice(&body).map_err(unheard);
             }
             if let Some((name, value)) = line.split_once(':') {
                 if name.trim().eq_ignore_ascii_case("Content-Length") { length = value.trim().parse::<u64>().ok(); }
@@ -555,6 +582,8 @@ pub async fn opensense_set(change: Change) -> Result<Status, String> {
         let call = call_for(&snapshot, &change)?;
         let answer = service.call(call.method, call.params).await?;
         judge(call.answer, &answer)?;
+        // These are told by the next reading: asked at once, the old value would come back.
+        if matches!(change, Change::OperatingMode { .. } | Change::DustDefender | Change::Calibration { .. }) { tokio::time::sleep(NEXT_READING).await; }
         Ok(status_of(&service.call("GetSnapshotAsync", json!([])).await?))
     }
     #[cfg(not(windows))]
@@ -655,6 +684,37 @@ mod tests {
         assert_eq!(call.params[0]["Manual"]["Gpu"]["Percent"], 100);
         assert_eq!(call.params[0]["Manual"]["Cpu"], json!({ "Percent": 30, "UseCurve": true }));
         assert_eq!(call_for(&snapshot(), &Change::FanBoost { fan: "System".into(), value: 50 }), Err(NOT_OFFERED));
+    }
+
+    #[test]
+    fn fans_the_laptop_keeps_on_automatic_are_not_offered() {
+        let mut quiet = snapshot();
+        quiet["Latest"]["FanLock"] = "QuietMode".into();
+        let controls = status_of(&quiet).controls.unwrap();
+        assert!(controls.fan_mode.is_none() && controls.boosts.is_empty() && controls.anti_throttle.is_none());
+        assert!(controls.operating_mode.is_some());
+        assert_eq!(call_for(&quiet, &Change::FanMode { value: "Max".into() }), Err(NOT_OFFERED));
+        quiet["Latest"]["FanLock"] = Value::Null;
+        assert!(status_of(&quiet).controls.unwrap().fan_mode.is_some());
+        quiet["Latest"]["OperatingMode"] = "Eco".into();
+        assert!(status_of(&quiet).controls.unwrap().fan_mode.is_none());
+    }
+
+    #[test]
+    fn a_light_that_cannot_be_read_is_written_with_its_colours() {
+        let mut unread = snapshot();
+        unread["Lighting"] = Value::Null;
+        assert_eq!(status_of(&unread).controls.unwrap().lights[0].color.as_deref(), Some(FIRST_COLOR));
+        let call = call_for(&unread, &Change::LightBrightness { light: "Keyboard".into(), value: 50 }).unwrap();
+        let written = &call.params[0]["Devices"]["Keyboard"];
+        assert_eq!((&written["Brightness"], &written["EffectColor"], written["Zones"].as_array().map(Vec::len)), (&json!(50), &json!(FIRST_COLOR), Some(4)));
+    }
+
+    #[test]
+    fn a_windows_key_nobody_can_read_works() {
+        let mut unread = snapshot();
+        unread["Keyboard"] = Value::Null;
+        assert_eq!(status_of(&unread).controls.unwrap().windows_key, Some(true));
     }
 
     #[test]

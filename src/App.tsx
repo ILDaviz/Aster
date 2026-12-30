@@ -35,6 +35,7 @@ import { ModeTransition } from "./components/GamingSplash";
 import "./components/startup-welcome.css";
 import { AsterIntro, INTRO_DURATION, STARTUP_INTRO_VARIANT } from "./components/AsterIntro";
 import { WakeIntro } from "./components/WakeIntro";
+import { AssistantLayer } from "./components/AssistantLayer";
 import { LaunchOverlay } from "./components/LaunchOverlay";
 import { SaveConflictSheet } from "./components/SaveConflict";
 import { YouTubeSite } from "./components/YouTubeSite";
@@ -67,6 +68,7 @@ import { fadeAccent } from "./accentFade";
 import { useFocusedTileAccent, useInterfaceAccent } from "./artworkAccent";
 import { setPadLight } from "./padLight";
 import { beginGuideExit, invoke, presentGuide, restoreGuide, stremioStatus } from "./asterApi";
+import { LEAVE_WINDOWS } from "./assistant/front";
 import { spotifyConnectStatus, spotifyProfileStatus, spotifyWebStatus } from "./spotifyConnect";
 import { watchSpotifySession } from "./spotifyCatalog";
 import { youtubeMusicStatus } from "./youtubeMusic";
@@ -1078,6 +1080,16 @@ export function App() {
       void restoreGuide(false).catch(() => {});
     }
   }, [setup]);
+  // A page asked for by voice while the window manager is open.
+  useEffect(() => {
+    const leave = () => {
+      if (!dashboardOpen.current) return;
+      setDashboard(false);
+      void restoreGuide(false).catch(() => {});
+    };
+    window.addEventListener(LEAVE_WINDOWS, leave);
+    return () => window.removeEventListener(LEAVE_WINDOWS, leave);
+  }, []);
   const hasGames = useStore((s) => s.games.some((g) => !g.hidden && isGame(g)) || Object.keys(s.installs).length > 0);
   const updateState = useStore((s) => s.updating !== null ? "running"
     : s.updateOffer !== null && s.setupStep === null && s.launching === null && gamesRunning(s).length === 0 ? "offer" : null);
@@ -1431,6 +1443,12 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [loaded]);
 
+  useEffect(() => {
+    let stop: (() => void) | undefined, gone = false;
+    void import("./gameCompression").then(({ followCompression }) => { if (!gone) stop = followCompression(); });
+    return () => { gone = true; stop?.(); };
+  }, []);
+
   // Andrea, 14 Dec: in Gaming Mode the volume somebody changes (the keyboard's keys, a headset, an app) is shown
   // as a notice in the chosen theme. The backend never reports what Aster's own sliders write.
   useEffect(() => {
@@ -1721,6 +1739,7 @@ export function App() {
       {!startupError && <div className="home-intro-veil" aria-hidden="true" />}
     </div>}
     <HomeIntro />
+    <AssistantLayer ready={ambientReady && !setup && !launching} />
     <WakeIntro theme={introTheme} blocked={welcomeVisible || setup || updateShown || !!launching || youtubeInFront || cinemaPlayerOpen} />
     <ModeTransition />
     </MotionConfig>

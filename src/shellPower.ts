@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import { create } from "zustand";
 import { api } from "./api";
 import { errorText, t } from "./i18n";
@@ -29,6 +30,10 @@ export async function shellPowerAction(action: "sleep" | "shutdown" | "restart" 
       stopTrack();
       closeMusicStage();
       for (const media of document.querySelectorAll<HTMLMediaElement>("audio,video")) media.pause();
+    }
+    if (action === "sleep" && useRuntimeMode.getState().mode?.hibernates) {
+      // Refused: from now on the menus offer sleep.
+      return api.powerAction("hibernate").catch(async (error) => { await refreshRuntimeMode().catch(() => {}); throw error; });
     }
     return api.powerAction(action === "quit" ? "quit_to_desktop" : action);
   }

@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createPadEcho } from "./padKeyEcho.ts";
@@ -13,6 +14,8 @@ test("what Steam sends right after a press is dropped, a held button silences no
   // Sent in time, handed over late by a busy page; or sent just before the pad was read.
   assert.equal(echo.repeats(1300, 1030), true);
   assert.equal(echo.repeats(1300, 996), true);
+  // Nor does it stop the wheel of a real mouse.
+  assert.equal(echo.turns(1300), false);
 });
 
 test("a key that arrives before the pad's press counts once", () => {

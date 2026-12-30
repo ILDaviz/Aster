@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { homeShortcutIndex } from "../homeShortcut";
@@ -31,6 +32,8 @@ export function PadShortcutList({ still = false }: { still?: boolean }) {
   const rows: [string, ReactNode, string, string][] = [
     ["panel", home, t("Control Center"), t("Opens over any game.")],
     ["windows", <>{home}<small>{t("hold")}</small></>, t("Window dashboard"), t("Move between open games and apps.")],
+    ["assistant", <>{home}<span>+</span>{mark("a")}</>, t("Voice assistant"), t("Listens and answers. Press again to dismiss it.")],
+    ["close", <>{home}<span>+</span>{mark("b")}</>, t("Close game"), t("Closes the game at once.")],
     ["volume", <>{home}<span>+</span>{mark("lt")}{mark("rt")}</>, t("Volume"), t("Lowers and raises the volume. Hold to keep going.")],
     ["pointer", <PadControlShortcutGlyph profile={profile} index={shortcut} size={1.3} />, t("Mouse and keyboard"),
       t("Turns the controller into a mouse and keyboard for the window in front. Press again to go back.")],

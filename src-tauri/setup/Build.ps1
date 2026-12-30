@@ -49,8 +49,8 @@ try {
         # Aster Setup finds every installed Aster through the upgrade code when it uninstalls (Setup.cs, Removal).
         $upgradeCode = First-Value $db "SELECT Value FROM Property WHERE Property='UpgradeCode'"
         if ($upgradeCode -notmatch '^\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$') { throw 'Missing UpgradeCode.' }
-        # Windows Settings lists Aster through Aster Setup's own entry (Setup.cs, Registration), which asks whether to
-        # keep the data when uninstalling; Windows Installer's entry is hidden so Aster isn't listed twice.
+        # Windows Settings lists Aster through Aster Setup's own entry (Setup.cs, Registration), which removes
+        # the data too when uninstalling; Windows Installer's entry is hidden so Aster isn't listed twice.
         if ($null -ne (First-Value $db "SELECT Value FROM Property WHERE Property='ARPSYSTEMCOMPONENT'")) {
             Execute-Sql $db "UPDATE Property SET Value='1' WHERE Property='ARPSYSTEMCOMPONENT'"
         } else {

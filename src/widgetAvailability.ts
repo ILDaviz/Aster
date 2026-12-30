@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import { useDiscordSession } from "./discord";
 import { useLosslessScaling } from "./losslessScaling";
 import { useOpenSenseInstalled } from "./opensense";
@@ -9,8 +10,9 @@ import type { WidgetId } from "./types";
 export function useWidgetAvailability() {
   const discord = useDiscordSession();
   const steam = useStore(s => !!s.accounts?.steam?.connected);
+  const xbox = useStore(s => !!s.accounts?.xboxGamertag?.trim());
   const apps = useStore(s => s.games.some(game => game.kind === "app" && !game.hidden));
   const lossless = useLosslessScaling(true).installed;
   const opensense = useOpenSenseInstalled();
-  return (id: WidgetId) => id === "discord" ? discord : id === "steamFriends" ? steam : id === "apps" ? apps : id === "lossless" ? lossless : id === "opensense" ? opensense : true;
+  return (id: WidgetId) => id === "friends" ? discord || steam || xbox : id === "apps" ? apps : id === "lossless" ? lossless : id === "opensense" ? opensense : true;
 }

@@ -26,6 +26,8 @@ The installer is currently unsigned. Windows may display a security warning when
 
 Aster brings together games from Steam, Xbox, Epic Games, GOG, Amazon, EA, Ubisoft and Battle.net. Depending on the store, you can also browse games you own but haven't installed and start a download from the library. You can browse the Game Pass catalog separately.
 
+Aster also brings in your games from Hydra, Kryoto, Ascendara and RecompLauncher, because it's made to work with whatever launcher you use. Supporting a launcher doesn't mean Aster promotes piracy.
+
 Covers, banners, backgrounds, logos and icons are available from SteamGridDB and supported stores.
 
 ### Game details
@@ -67,18 +69,6 @@ Aster uses a Rust backend and the Windows WebView2 runtime. It resizes covers an
 The **Control Center** shows session duration, achievements, downloads and recent games. You can expand individual widgets to access music, Discord, news and weather while a game is running.
 
 The **window manager** displays live previews of open games and applications using Windows thumbnails. Select a window to switch to it or close it directly from the preview.
-
-## Acer Nitro and Predator
-
-On an Acer Nitro or Predator laptop with [OpenSense](https://github.com/archivesteak/opensense) installed, the Control Center has an OpenSense widget:
-
-- **Cooling** — temperatures, fan speeds, automatic, maximum or manual fans, operating modes and CoolBoost.
-- **Lights** — brightness, effect, color, speed and direction.
-- **Power and keys** — charge limit, battery calibration, USB charging, Windows key and display overdrive.
-
-Only the settings your laptop has are shown. BIOS settings, GPU overclocking, fan curves and colors for single keys stay in OpenSense.
-
-Aster checks the laptop's model first. On any other PC the widget stays hidden and Aster never contacts the service. It also stays hidden if OpenSense finds no Acer gaming firmware. Aster does not install or start OpenSense.
 
 ## Emulation
 
@@ -126,4 +116,4 @@ Browse films and series, view title details and select a stream to play in Aster
 
 <br>
 
-<sub>Thanks to [Mantel](https://github.com/jarto666/mantel) by jarto666 and to [Playhub](https://github.com/LoZazaMastro/Playhub). Everything else Aster builds on is listed in [CREDITS.md](CREDITS.md). Released under [GPL-3.0-or-later](LICENSE). [RetroBIOS](https://github.com/Abdess/retrobios) is an independent project, not affiliated with Aster. Aster is not affiliated with Valve, Microsoft, Epic Games, Amazon, Electronic Arts, Ubisoft, Blizzard, GOG, Sony, Nintendo or Acer; their names belong to their owners.</sub>
+<sub>Thanks to [Mantel](https://github.com/jarto666/mantel) by jarto666 and to [Playhub](https://github.com/LoZazaMastro/Playhub). Everything else Aster builds on is listed in [CREDITS.md](CREDITS.md). Released under [GPL-3.0-or-later](LICENSE). [RetroBIOS](https://github.com/Abdess/retrobios) is an independent project, not affiliated with Aster. Aster is not affiliated with Valve, Microsoft, Epic Games, Amazon, Electronic Arts, Ubisoft, Blizzard, GOG, Sony or Nintendo; their names belong to their owners.</sub>

@@ -1,8 +1,9 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import { useEffect, useRef, useState } from "react";
 import { useGridColumns } from "../hooks";
 import { t } from "../i18n";
 import { useInput } from "../input";
-import { FAN_MODES, openSenseControls, openSenseReadings, setFanMode, useOpenSense, type OpenSenseGroup, type OpenSenseStatus } from "../opensense";
+import { fanModeName, openSenseControls, openSenseReadings, useOpenSense, type OpenSenseGroup, type OpenSenseStatus } from "../opensense";
 import { FilterRibbon } from "./FilterRibbon";
 import { useHints, type Hint } from "./Hints";
 import { adjustLevel, Tile, useQuickChoice, type Control } from "./QuickSettingsControls";
@@ -19,22 +20,21 @@ function Readings({ now }: { now: OpenSenseStatus }) {
 
 /** The OpenSense card: how hot the laptop is and what its fans do. */
 export function OpenSensePreview() {
-  const now = useOpenSense(true);
+  const host = useRef<HTMLDivElement>(null);
+  const now = useOpenSense(host);
   if (!now) return null;
-  if (!now.ready) return <div className="cc-widget-state"><p>{t(now.problem ?? "OpenSense is not ready")}</p></div>;
-  const mode = now.controls?.fanMode;
-  return <div className="cc-sense">
+  if (!now.ready) return <div className="cc-widget-state" ref={host}><p>{t(now.problem ?? "OpenSense is not ready")}</p></div>;
+  const mode = fanModeName(now);
+  return <div className="cc-sense" ref={host}>
     <Readings now={now} />
-    {mode != null && <div className="cc-sense-modes" role="group" aria-label={t("Fan mode")}>
-      {FAN_MODES.map(([id, label]) => <button key={id} type="button" className="cc-sense-mode" aria-pressed={mode === id}
-        data-cc-widget-control={"opensense:" + id} onClick={() => { if (mode !== id) setFanMode(id); }}>{t(label)}</button>)}
-    </div>}
+    {mode && <p className="cc-sense-mode"><span>{t("Fan mode")}</span><strong>{mode}</strong></p>}
   </div>;
 }
 
 /** The page of the same widget: every setting OpenSense offers on this laptop. */
 export function OpenSenseWidget({ back, priority }: { back: () => void; priority: number }) {
-  const now = useOpenSense(true);
+  const host = useRef<HTMLElement>(null);
+  const now = useOpenSense(host);
   const own = openSenseControls(now);
   const [group, setGroup] = useState<OpenSenseGroup>("fans");
   const [focus, setFocus] = useState("");
@@ -55,6 +55,8 @@ export function OpenSenseWidget({ back, priority }: { back: () => void; priority
   const selected = controls[index];
   const editing = selected?.kind === "level" && edit === selected.id;
   useEffect(() => { setArmed(""); }, [selected?.id, shown]);
+  // The laptop can take away the setting being changed, as the fans' boost with another mode.
+  useEffect(() => { if (edit && !controls.some(({ id }) => id === edit)) setEdit(null); });
   const choose = (id: OpenSenseGroup) => { setGroup(id); setFocus(""); setEdit(null); };
   const activate = (control: Control) => {
     const confirm = listed.find(({ id }) => id === control.id)?.confirm;
@@ -89,7 +91,7 @@ export function OpenSenseWidget({ back, priority }: { back: () => void; priority
   if (!editing && groups.length > 1) hints.unshift([["lb", "rb"], "Categories"]);
   useHints(hints, priority);
   const note = armed ? listed.find(({ id }) => id === armed)?.confirm : selected ? settingHelpText(selected.id.split(":").slice(0, 2).join(":")) : "";
-  return <div className="cc-quick-screen"><section className="cc-quick-settings" aria-label="OpenSense">
+  return <div className="cc-quick-screen"><section className="cc-quick-settings" aria-label="OpenSense" ref={host}>
     <div className="cc-widget-heading cc-sense-heading"><h2>OpenSense</h2>{now?.ready && <Readings now={now} />}</div>
     {now && !now.ready ? <div className="cc-widget-state"><p>{t(now.problem ?? "OpenSense is not ready")}</p></div> : <>
       <FilterRibbon items={groups} value={shown} label="OpenSense" onSelect={choose} buttons={["lb", "rb"]} showAll />
