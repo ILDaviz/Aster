@@ -52,7 +52,9 @@
                                      "../src/assets/notifications/PlayHub-Notifications-LICENSE.txt": "PlayHub-Notifications-LICENSE.txt",
                                      "../CREDITS.md":  "CREDITS.md",
                                      "../LICENSE":  "LICENSE",
+                                     "../NOTICE.md":  "NOTICE.md",
                                      "resources/PlayniteCatalog": "PlayniteCatalog",
+                                     "resources/assistant": "assistant",
                                      "resources/ControllerDrivers": "ControllerDrivers",
                                      "resources/AMDPlayHub": "AMDPlayHub",
                                      "resources/AMD-ADLX-LICENSE.pdf": "AMD-ADLX-LICENSE.pdf",
@@ -95,6 +97,7 @@
                                },
                    "createUpdaterArtifacts":  false,
                    "publisher":  "LoZazaMastro",
+                   "copyright":  "© 2026 LoZazaMastro",
                    "useLocalToolsDir":  true
                }
 }

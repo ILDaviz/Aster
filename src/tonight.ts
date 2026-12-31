@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import type { Game } from "./types";
 
 /** Why a game is proposed tonight. Each reason is a different way of looking at the library,

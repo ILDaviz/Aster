@@ -167,10 +167,15 @@
 
    <!-- Pages: only one is visible; Setup.cs cross-fades them. -->
    <Grid x:Name="Pages" Grid.Row="2" Margin="48,30,48,0">
-    <!-- One question per page. Installing: Welcome, Terms, Where, Access, Shortcuts. Uninstalling: Welcome, Keep. Then Result. -->
+    <!-- One question per page. Installing: Welcome, Terms, Where, Access, Shortcuts. Uninstalling: Welcome. Then Result. -->
     <StackPanel x:Name="Welcome" VerticalAlignment="Top">
      <TextBlock x:Name="WelcomeTitle" Style="{StaticResource Heading}" Margin="0,0,0,8"/>
      <TextBlock x:Name="WelcomeText" Style="{StaticResource Body}"/>
+     <!-- Uninstalling only: what goes with it. -->
+     <StackPanel x:Name="Uninstalling" Visibility="Collapsed">
+      <TextBlock x:Name="UninstallData" Style="{StaticResource Body}" Margin="0,14,0,0" Foreground="#A32A1C"/>
+      <TextBlock x:Name="UninstallNote" Style="{StaticResource Label}" Margin="0,22,0,0"/>
+     </StackPanel>
     </StackPanel>
     <StackPanel x:Name="Terms" VerticalAlignment="Top" Visibility="Collapsed">
      <TextBlock x:Name="TermsTitle" Style="{StaticResource Heading}" Margin="0,0,0,10"/>
@@ -209,13 +214,6 @@
      <!-- Aster starts when the setup closes after a successful installation. -->
      <CheckBox x:Name="LaunchNow" IsChecked="True" Margin="0,14,0,0" HorizontalAlignment="Left"/>
      <TextBlock x:Name="PermissionNote" Style="{StaticResource Label}" Margin="0,22,0,0"/>
-    </StackPanel>
-    <!-- Uninstalling only: keep or delete what Aster made (its folder in AppData). -->
-    <StackPanel x:Name="Keep" VerticalAlignment="Top" Visibility="Collapsed">
-     <TextBlock x:Name="KeepTitle" Style="{StaticResource Heading}" Margin="0,0,0,18"/>
-     <CheckBox x:Name="KeepData" IsChecked="True" HorizontalAlignment="Left"/>
-     <TextBlock x:Name="KeepDataInfo" Style="{StaticResource Body}" FontSize="13.5" LineHeight="20" Margin="50,6,0,0"/>
-     <TextBlock x:Name="KeepNote" Style="{StaticResource Label}" Margin="0,22,0,0"/>
     </StackPanel>
     <StackPanel x:Name="Result" VerticalAlignment="Top" Visibility="Collapsed">
      <TextBlock x:Name="StateTitle" Style="{StaticResource Heading}" Margin="0,0,0,8"/>

@@ -17,4 +17,5 @@ anything you would rather not share.
 ## License of contributions
 
 Aster is licensed under GPL-3.0-or-later. By submitting a contribution you agree that it
-is licensed under the same terms.
+is licensed under the same terms, including the ones in [NOTICE.md](NOTICE.md). You keep the
+copyright of what you write, and your name goes in [CREDITS.md](CREDITS.md).

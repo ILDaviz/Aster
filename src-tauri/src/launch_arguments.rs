@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
@@ -32,6 +33,8 @@ pub(crate) fn app_shortcut_path(state: &AppState, game: &Game, uri: &str) -> Opt
 fn supported(state: &AppState, game: &Game) -> bool {
     if game.site.is_some() { return false; }
     match &game.launch {
+        // These start through their launcher, which gives the game the options set there.
+        Launch::Exe { .. } if game.source == "recomp" || crate::library::launchers::starts_for_the_game(game) => false,
         Launch::Exe { path, .. } => !game.is_app() || Path::new(path).is_absolute(),
         Launch::Uri { uri } if game.is_app() => local_script(game, uri)
             || app_shortcut_path(state, game, uri).is_some_and(|path| crate::launcher::shortcut_command(&path, false).is_some()),
@@ -45,7 +48,7 @@ pub(crate) async fn game_dualsense_default(app: AppHandle, id: String) -> bool {
         let state = app.state::<AppState>();
         crate::find_game(&state, &id).is_some_and(|game| {
             // The row waits for this answer: a game already looked up has it at once.
-            if crate::guide::physical_dualsense_connected() {
+            if crate::dualsense_support::matters(&app) {
                 crate::dualsense_support::ensure(&app, &game, std::time::Duration::from_millis(1200));
             }
             crate::launcher::game_dualsense_default(&app, &game)
@@ -58,11 +61,14 @@ pub(crate) async fn game_dualsense_default(app: AppHandle, id: String) -> bool {
 pub(crate) async fn game_dualsense_live(app: AppHandle, id: String, on: bool) {
     #[cfg(windows)]
     let _ = tauri::async_runtime::spawn_blocking(move || {
-        if !on { crate::dualsense_xbox::stop_live(&id); return; }
+        if !on {
+            crate::dualsense_xbox::stop_live(&id, crate::guide::steam_controller_in_hand() && !crate::guide::steamless_manages_pad());
+            return;
+        }
         // Not running: the choice is read at its next launch.
         if let Some((launched_at, renderer)) = crate::launcher::live_game(&id) {
             crate::xbox360_pad::choose(&app, &id);
-            crate::dualsense_xbox::start_live(&id, launched_at, renderer);
+            crate::dualsense_xbox::start_live(&id, launched_at, renderer, false);
         }
     }).await;
     #[cfg(not(windows))]

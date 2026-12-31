@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import { useNoticeScale } from "../useNoticeScale";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -7,16 +8,18 @@ import { languageReady, loadLanguage, setLanguage, t } from "../i18n";
 import { noticeCategoryText, noticeText, NOTICE_THEMES, NOTIFICATION_CATEGORIES, NOTIFICATION_POSITIONS, NOTIFICATION_SIZES, TEXTURE_SERVER_UNREACHABLE, type Notice, type NoticeTheme, type NotificationPosition, type NotificationSize } from "../notifications";
 import { NoticeRows } from "./NoticeToast";
 import { NotificationBanner } from "./NotificationBanner";
-import { GlyphMark, WindowsKeyGlyph } from "./Glyph";
+import { GAME_PANEL_KEYS, GlyphMark, KeyCombination, WindowsKeyGlyph } from "./Glyph";
 import { genericPad, type PadProfile } from "../padProfiles";
 import { AsterIcon } from "./AsterIcon";
+import { AssistantStage } from "../assistant/AssistantStage";
+import { MARK, type Place, type Scene } from "../assistant/stage";
 import "../notifications.css";
 import "./discord-incoming-call.css";
 import "./notice-overlay.css";
 
 type Shown = Notice & { theme: NoticeTheme; position: NotificationPosition; stay: number; size?: NotificationSize; sample?: number };
 type Ring = { id: number; caller?: string | null; avatar?: string | null; theme: NoticeTheme; position: NotificationPosition; revision: number; options?: boolean; gaming?: boolean; device?: "keys" | "pad"; profile?: PadProfile; pending?: string | null; error?: string | null };
-type Pending = { callRevision: number; call: Ring | null; notices: unknown[]; language?: string; theme?: string; accent?: string | null; readAloud?: boolean };
+type Pending = { callRevision: number; call: Ring | null; notices: unknown[]; language?: string; theme?: string; accent?: string | null; readAloud?: boolean; assistant?: Scene | null };
 
 /** What a screen reader says for a notice: its title and the line under it, as one sentence each. */
 function spoken(entry: Shown) {
@@ -36,6 +39,25 @@ function shown(value: unknown): Shown | null {
   return { ...item, tone: item.tone === "warn" || item.tone === "info" ? item.tone : "good", stay, size } as Shown;
 }
 
+/** The voice assistant over a game or anything else: as large as on a 1080p screen, on a light shade. */
+function assistantPlace(): Place {
+  const scale = Math.min(innerWidth / 1920, innerHeight / 1080);
+  return { x: MARK.x * scale, y: MARK.y * scale, scale, home: false, shade: true, width: innerWidth };
+}
+function assistantLevels(level: (who: "person" | "aster", value: number) => void) {
+  const event = listen<{ event?: string; who?: string; level?: number }>("aster-assistant", ({ payload }) => {
+    if (payload?.event === "level") level(payload.who === "aster" ? "aster" : "person", Number(payload.level) || 0);
+  }, { target: "notice-overlay" });
+  return () => void event.then((off) => off(), () => {});
+}
+const nothing = () => {};
+/** Sends Aster away, over a game too: the native side keeps that press from the game. */
+function SendAway({ call }: { call: Scene["call"] }) {
+  if (!call) return null;
+  if (call.device === "keys") return <KeyCombination keys={["Esc"]} />;
+  return <GlyphMark b="b" size={1.5} device="pad" profile={call.profile} />;
+}
+
 /** The window above a running game: it draws the notices the main window hands over, and nothing else. */
 export function NoticeOverlay() {
   const surface = useRef<HTMLDivElement>(null);
@@ -45,6 +67,7 @@ export function NoticeOverlay() {
   const [look, setLook] = useState<{ theme: string; accent?: string }>({ theme: "dark" });
   const [readAloud, setReadAloud] = useState(true);
   const [call, setCall] = useState<Ring | null>(null);
+  const [assistant, setAssistant] = useState<Scene | null>(null);
   const [banners, setBanners] = useState<Shown[]>([]);
   useLayoutEffect(() => {
     clocks.sync(banners, visible);
@@ -64,9 +87,10 @@ export function NoticeOverlay() {
   useEffect(() => {
     let live = true;
     let lastCall = -1;
+    let asked = 0, answered = 0;
     const received = new Set<string>();
     const latestSample = new Map<string, number>();
-    const pull = () => !live ? undefined : invoke<Pending>("notice_overlay_pending").then(async (pending) => {
+    const pull = (turn = ++asked) => !live ? undefined : invoke<Pending>("notice_overlay_pending").then(async (pending) => {
       // The strings come first, or a notice would open in English for a moment.
       if (!languageReady(pending.language ?? "")) await loadLanguage(pending.language);
       if (!live) return;
@@ -81,6 +105,11 @@ export function NoticeOverlay() {
       setLook({ theme: pending.theme === "light" ? "light" : "dark",
         accent: pending.accent && /^#[0-9a-f]{6}$/i.test(pending.accent) ? pending.accent : undefined });
       setReadAloud(pending.readAloud !== false);
+      // Nor may it bring back a mascot that Aster's own page has taken, or take this one away.
+      if (turn > answered) {
+        answered = turn;
+        setAssistant((shown) => pending.assistant?.n === shown?.n ? shown : pending.assistant ?? null);
+      }
       for (const entry of pending.notices.map(shown)) {
         if (!entry) continue;
         // The volume is one banner that follows the level: each change replaces it and counts its time again.
@@ -102,7 +131,7 @@ export function NoticeOverlay() {
       }
     }, () => {});
     const event = listen("aster-notice-overlay", () => void pull(), { target: "notice-overlay" });
-    void event.then(pull, () => {});
+    void event.then(() => pull(), () => {});
     return () => {
       live = false;
       clocks.clear();
@@ -128,6 +157,7 @@ export function NoticeOverlay() {
       {readAloud && banners.filter(entry => visible.has(entry.id) && !entry.media?.volume)
         .map(entry => <p key={entry.id}>{spoken(entry)}</p>)}
     </div>
+    {assistant && <AssistantStage scene={assistant} place={assistantPlace} listen={assistantLevels} gone={nothing} close={<SendAway call={assistant.call} />} />}
     <div ref={surface} className="aster-notifications" data-size={(banners.at(-1)?.size ?? 100) === 100 ? undefined : banners.at(-1)?.size} aria-live="polite">
       {NOTIFICATION_POSITIONS.map((anchor) => <div key={anchor} className={`toasts toast-${anchor}`}>
         {call && call.position === anchor && <NotificationBanner key={call.id}
@@ -194,7 +224,8 @@ function CallControls({ call }: { call: Ring }) {
 
   return <div className="aster-discord-call-controls" ref={box}>
     {!options ? <div className="aster-call-home">
-      {call.device === "keys" && call.gaming ? <WindowsKeyGlyph /> : <GlyphMark b="home" keyLabel="Tab" {...glyph} />}
+      {call.device !== "keys" ? <GlyphMark b="home" {...glyph} /> : call.gaming ? <WindowsKeyGlyph />
+        : <span className="glyph-inline" data-key-combination=""><KeyCombination keys={GAME_PANEL_KEYS.map((name) => t(name))} /></span>}
       <span>{t("Call options")}</span>
     </div> : <div className="aster-discord-call-actions">
       <button type="button" tabIndex={-1} className="aster-small-button" disabled={disabled}

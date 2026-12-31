@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { achievementSource } from "./achievementLinks";
@@ -126,8 +127,9 @@ export function canLoadAchievements(game: Game, opened = false) {
     (game.source === "steam" ? accounts?.steam.connected : game.source === "xbox" ? accounts?.xboxGamertag : false));
 }
 
+/** Read from this PC: an emulated game's, or those a local game keeps itself. */
 export function emulatedAchievements(game: Game) {
-  return game.source === "custom" && !!(game.emulatorAchievements || game.emulationPlatform || game.id.startsWith("custom:emu-"));
+  return game.source === "custom" && (game.kind !== "app" || !!(game.emulatorAchievements || game.emulationPlatform || game.id.startsWith("custom:emu-")));
 }
 
 export type AchievementRead = { list: Achievement[] | null; error: string | null; catalogOnly: boolean };

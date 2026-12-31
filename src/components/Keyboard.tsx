@@ -5,6 +5,7 @@ import { keyboardRows, keyboardVariants } from "../controllerKeyboardLayout";
 import { api } from "../api";
 import { useStore } from "../store";
 import { sound } from "../sound";
+import { useDictation } from "../dictation";
 import { Layer, useInputDevice, type Action, type PadPhase, type Result } from "../input";
 import type { Hint } from "./Hints";
 import { FirstVisitGuide, useFirstVisit, type GuideStep } from "./FirstVisitGuide";
@@ -17,6 +18,10 @@ const SHIFT_LOCK = ["M10.586 3l-6.586 6.586a2 2 0 0 0 -.434 2.18l.068 .145a2 2 0
 
 // Tabler: clipboard-text.
 const PASTE = ["M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2","M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2z","M9 12h6","M9 16h6"];
+
+// Tabler: microphone and backspace.
+const MICROPHONE = ["M9 5a3 3 0 0 1 3 -3a3 3 0 0 1 3 3v5a3 3 0 0 1 -3 3a3 3 0 0 1 -3 -3l0 -5", "M5 10a7 7 0 0 0 14 0", "M8 21l8 0", "M12 17l0 4"];
+const BACKSPACE = ["M20 6a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-11l-5 -5a1.5 1.5 0 0 1 0 -2l5 -5z", "M12 10l4 4m0 -4l-4 4"];
 
 const SYMBOLS = [
   ["\\", '"', "<", ">", "`", "€", "£", "§", "¥", "¨"],
@@ -62,17 +67,22 @@ const MULTILINE_KEYS = [
 // Andrea, 28 Dec: with some text copied, Uppercase gives half of its place to Paste. The other keys stay where they are.
 const PASTE_KEY = { id: "paste", label: "Paste", width: 1 } as const;
 const withPaste = <T extends { width: number }>([shift, symbols, ...rest]: readonly T[]) => [{ ...shift, width: 1 }, symbols, PASTE_KEY, ...rest];
-type Special = (typeof MULTILINE_KEYS)[number]["id"] | "paste";
+// Andrea, 29 Dec: with the voice recognition on this PC, a key to dictate. Space gives it its place; where there is also
+// «New line», Delete becomes an icon.
+const VOICE_KEY = { id: "voice", label: "Dictate", width: 1 } as const;
+const withVoice = (keys: readonly ActionKey[], multiline: boolean): ActionKey[] => keys.flatMap((key): ActionKey[] =>
+  key.id === "space" ? [VOICE_KEY, { ...key, width: 2 }] : [multiline && key.id === "back" ? { ...key, width: 1 } : key]);
+type Special = (typeof MULTILINE_KEYS)[number]["id"] | "paste" | "voice";
 type ActionKey = { readonly id: Special; readonly label: string; readonly width: number };
 type TextField = HTMLInputElement | HTMLTextAreaElement;
 type VariantKey = { row: number; col: number; keys: string[] };
 // LT is here for its release: held, it types capitals; let go, the keyboard is lowercase again.
 export const repeatKeyboardButton = (action: Action) => action === "a" || action === "x" || action === "lb" || action === "rb" || action === "lt";
 const actionColumns = (actions: readonly ActionKey[]) => actions.flatMap((key, index) => Array<number>(key.width).fill(index));
-const BOTTOM_ROWS = [ACTION_KEYS, MULTILINE_KEYS].map((row) => {
-  const plain: readonly ActionKey[] = row, paste: readonly ActionKey[] = withPaste<ActionKey>(row);
+const BOTTOM_ROWS = [ACTION_KEYS, MULTILINE_KEYS].map((row, multiline) => [false, true].map((voice) => {
+  const plain: readonly ActionKey[] = voice ? withVoice(row, multiline === 1) : row, paste: readonly ActionKey[] = withPaste<ActionKey>(plain);
   return { plain: { actions: plain, columns: actionColumns(plain) }, paste: { actions: paste, columns: actionColumns(paste) } };
-});
+}));
 
 /** Whether some text is copied, while a keyboard is on screen. */
 function useCopiedText(suspended: boolean) {
@@ -101,7 +111,7 @@ export function focusKeyboardField<T extends TextField>(input: T | null) {
 }
 
 export function useKeyboard({
-  field, value, onChange, onDone, onTyping, onExitUp, maxLength, multiline = false, external, page = document,
+  field, value, onChange, onDone, onTyping, onExitUp, maxLength, multiline = false, search = false, external, page = document,
 }: {
   field: RefObject<TextField | null>;
   value: string;
@@ -111,6 +121,8 @@ export function useKeyboard({
   onExitUp?: () => boolean;
   maxLength?: number;
   multiline?: boolean;
+  /** The field searches the library: the dictation knows its titles. */
+  search?: boolean;
   external?: { edit: (text: string, backspace: boolean) => void; moveCaret: (forward: boolean) => Result; paste: () => void };
   page?: Document;
 }) {
@@ -137,7 +149,40 @@ export function useKeyboard({
   const keys = symbols ? SYMBOLS : keyboardRows(locale, layout);
   const bottom = row === keys.length;
   const canPaste = useCopiedText(suspended);
-  const { actions, columns } = BOTTOM_ROWS[multiline ? 1 : 0][canPaste ? "paste" : "plain"];
+  // What is being dictated stays between two places of the field until the sentence ends; `value` is the field with it inside.
+  const spoken = useRef<{ from: number; to: number; value: string } | null>(null);
+  const latest = useRef(value);
+  latest.current = value;
+  const dictation = useDictation((words, done) => {
+    if (external) { if (done && words) external.edit(words, false); return; }
+    const place = spoken.current, now = latest.current;
+    if (!place) return;
+    // Something was written by hand meanwhile: what was dictated stays as it is.
+    if (now !== place.value) return leaveDictation();
+    if (done) spoken.current = null;
+    if (!words) return;
+    const before = now.slice(0, place.from), after = now.slice(place.to);
+    let text = done && !multiline ? words.replace(/\.$/, "") : words;
+    if (before && !/\s$/.test(before)) text = " " + text;
+    if (after && !/^[\s.,!?;:]/.test(after)) text += " ";
+    if (maxLength != null) text = text.slice(0, Math.max(0, maxLength - before.length - after.length)).replace(/[\uD800-\uDBFF]$/, "");
+    const next = before + text + after;
+    if (!done) spoken.current = { from: place.from, to: place.from + text.length, value: next };
+    if (next === now) return;
+    onTyping?.();
+    caret.current = place.from + text.length;
+    onChange(next);
+  }, search);
+  const leaveDictation = () => {
+    if (!spoken.current && !dictation.listening) return;
+    spoken.current = null;
+    dictation.cancel();
+  };
+  useEffect(() => { if (suspended) leaveDictation(); }, [suspended]);
+  // A password is never said aloud.
+  const [secret, setSecret] = useState(false);
+  useLayoutEffect(() => { setSecret((field.current as HTMLInputElement | null)?.type === "password"); });
+  const { actions, columns } = BOTTOM_ROWS[multiline ? 1 : 0][dictation.available && !secret ? 1 : 0][canPaste ? "paste" : "plain"];
   // The selection stays on its key when Paste comes or goes.
   const [pasteShown, setPasteShown] = useState(canPaste);
   if (pasteShown !== canPaste) {
@@ -152,7 +197,15 @@ export function useKeyboard({
     caret.current = null;
   }, [field, value]);
 
+  const dictate = () => {
+    if (dictation.listening) return dictation.finish();
+    const input = focusKeyboardField(field.current), from = input?.selectionStart ?? value.length;
+    spoken.current = external ? null : { from, to: input?.selectionEnd ?? from, value };
+    dictation.start();
+  };
+
   const edit = (text: string, backspace = false) => {
+    leaveDictation();
     if (external) {
       external.edit(text, backspace);
       if (backspace) sound.erase();
@@ -196,6 +249,7 @@ export function useKeyboard({
   };
 
   const moveCaret = (forward: boolean): Result => {
+    leaveDictation();
     if (external) {
       const result = external.moveCaret(forward);
       if (result !== "edge") sound.caret();
@@ -261,7 +315,8 @@ export function useKeyboard({
       case "back": edit("", true); return;
       case "newline": edit("\n"); return;
       case "paste": paste(); return;
-      case "done": onDone(); return;
+      case "voice": dictate(); return;
+      case "done": leaveDictation(); onDone(); return;
       default: edit(upper ? key.toUpperCase() : key);
     }
   };
@@ -412,14 +467,14 @@ export function useKeyboard({
             <button type="button" key={id} data-action={id}
               style={{ gridColumn: `span ${width}` }}
               className={"osk-key " + id + (active && !preview && bottom && columns[col] === index ? " is-focused" : "") + (pressed === id ? " is-pressed" : "")}
-              aria-label={id === "shift" || id === "symbols" || id === "paste" ? t(label) : undefined}
-              aria-pressed={id === "shift" ? upper : id === "symbols" ? symbols : undefined}
+              aria-label={id === "shift" || id === "symbols" || id === "paste" || id === "voice" || id === "back" ? t(label) : undefined}
+              aria-pressed={id === "shift" ? upper : id === "symbols" ? symbols : id === "voice" ? dictation.listening : undefined}
               onClick={() => { setRow(keys.length); setCol(centerColumn(index)); press(id); }}>
               {id === "shift" ? <svg viewBox="0 0 24 24" fill={upper ? "currentColor" : "none"} stroke={upper ? "none" : "currentColor"}
                 strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 {(capsLock ? SHIFT_LOCK : shiftHeld ? SHIFT_ON : SHIFT_OFF).map(d => <path key={d} d={d} />)}
-              </svg> : id === "paste" ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                {PASTE.map(d => <path key={d} d={d} />)}
+              </svg> : id === "paste" || id === "voice" || (id === "back" && width === 1) ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {(id === "paste" ? PASTE : id === "back" ? BACKSPACE : MICROPHONE).map((d, n) => <path key={d} d={d} fill={id === "voice" && dictation.listening && n === 0 ? "currentColor" : undefined} />)}
               </svg> : id === "symbols" ? (symbols ? "ABC" : "#+=") : t(id === "done" && external ? "Done" : label)}
             </button>
           ))}

@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import { pagePopupHost, useSurfaceSuspended } from "../surface";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -57,7 +58,7 @@ export function InlineKeyboard({
     if (callbacksAtClose.restoreOnCancel) callbacksAtClose.onChange(opening.current);
     callbacksAtClose.onCancel();
   };
-  const kb = useKeyboard({ field, value, onChange, onDone: confirm, onExitUp, multiline, maxLength, page: home });
+  const kb = useKeyboard({ field, value, onChange, onDone: confirm, onExitUp, multiline, maxLength, search, page: home });
   useTextEntry(passHome);
   const initialized = useRef(false);
   const variant = useRef(false);

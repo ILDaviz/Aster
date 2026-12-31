@@ -36,6 +36,7 @@ import { PreferenceDropdown } from "../components/PreferenceDropdown";
 import { SetupAction } from "../components/SetupAction";
 import { isSetupExtra, SetupExtras } from "../components/SetupExtras";
 import { SetupNews } from "../components/SetupNews";
+import { AssistantScene, SetupAssistant, useAssistantBubble, useAssistantLines } from "../components/SetupAssistant";
 import { errorText, LANGUAGES, loadAllLanguages, resolveLanguageId, t, tIn } from "../i18n";
 import { Layer, rumble, useInput } from "../input";
 import { ease, screenEntryDuration, screenEntryScale } from "../motion";
@@ -51,13 +52,14 @@ import { EmulationCoverStage, useLaunchBoxExamples } from "../components/SetupEm
 import { SetupBoxExample, useBoxExample } from "../components/SetupBoxExample";
 import "../components/startup-welcome.css";
 
-const ALL_STEPS = ["language", "appearance", "artwork", "iidb", "games", "folders", "coverShape", "emulationCoverShape", "emulation", "retroAchievements", "music", "streaming", "discord", "weather", "news", "gameBar", "padShortcuts", "setupPad", "start", "done"] as const;
+const ALL_STEPS = ["language", "appearance", "artwork", "iidb", "games", "folders", "coverShape", "emulationCoverShape", "emulation", "retroAchievements", "music", "streaming", "discord", "weather", "news", "gameBar", "padShortcuts", "assistant", "setupPad", "start", "done"] as const;
 // Andrea (173): emulated games follow the games' cover shape, so their own step is no longer shown.
 // Andrea, 21 Dec: the controller in game installers is part of accepting the setup's terms, so its step is gone too.
 const STEPS: readonly (typeof ALL_STEPS)[number][] = ALL_STEPS.filter((step) => step !== "emulationCoverShape" && step !== "setupPad");
-const STEP_LABEL: Record<(typeof STEPS)[number], string> = {
+type Step = (typeof ALL_STEPS)[number];
+const STEP_LABEL: Record<Step, string> = {
   language: "Language", appearance: "Appearance", games: "Libraries", folders: "Your games", emulation: "Emulation", retroAchievements: "RetroAchievements", music: "Music", streaming: "Stremio", discord: "Discord", weather: "Weather",
-  coverShape: "Game cover shape", emulationCoverShape: "Emulated game cover shape", news: "News", artwork: "SteamGridDB", iidb: "iiDB", gameBar: "Xbox Game Bar", padShortcuts: "Controller shortcuts", setupPad: "Game installers", start: "Startup mode", done: "Let's start",
+  coverShape: "Game cover shape", emulationCoverShape: "Emulated game cover shape", news: "News", artwork: "SteamGridDB", iidb: "iiDB", gameBar: "Xbox Game Bar", padShortcuts: "Controller shortcuts", assistant: "Voice assistant", setupPad: "Game installers", start: "Startup mode", done: "Let's start",
 };
 
 /** A language was confirmed in this setup. Module state: choosing one remounts the interface. */
@@ -207,7 +209,7 @@ type Focus = { className: string; onClick: () => void };
 const EMULATION_SEARCH_SLOT: GuideSlot = { selector: ".setup-emulation-content:last-child .setup-guide-slot.is-scan", bubble: "above", ghost: true };
 
 /** Where Aster stands on each screen of setup: the slot the step keeps for it, and its bubble's side. */
-type GuideKey = (typeof STEPS)[number] | "appearance-theme" | "appearance-accent";
+type GuideKey = Step | "appearance-theme" | "appearance-accent";
 const SLOT = ".setup-guide-slot";
 /** How long the focus rests on a language or a colour before Aster's bubble says it (Andrea, 17 Dec). */
 const BUBBLE_REST_MS = 500;
@@ -219,6 +221,7 @@ const GUIDE_SLOTS: Partial<Record<GuideKey, GuideSlot>> = {
   emulation: { selector: ".setup-emulation-content:last-child .setup-emulation-guide .setup-guide-slot", bubble: "right" },
   music: { selector: SLOT, bubble: "say" },
   weather: { selector: SLOT, bubble: "say" },
+  assistant: { selector: SLOT, bubble: "say" },
   news: { selector: SLOT, bubble: "say" },
   start: { selector: SLOT, bubble: "say" },
   done: { selector: SLOT, bubble: "above" },
@@ -226,6 +229,7 @@ const GUIDE_SLOTS: Partial<Record<GuideKey, GuideSlot>> = {
 
 function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
   const id = STEPS[step];
+  const assistantLines = useAssistantLines(), assistantBubble = useAssistantBubble();
   const interactive = useIsPresent() && !paused;
   const previousFocus = useRef<HTMLElement | null>(null);
   const setupRoot = useRef<HTMLDivElement>(null);
@@ -313,7 +317,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
   const [launching, setLaunching] = useState(false);
   const welcomeTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(welcomeTimer.current), []);
-  const extra = id === "folders" || id === "emulation" || id === "retroAchievements" || isSetupExtra(id) || id === "news" || id === "discord" || id === "gameBar" || id === "padShortcuts";
+  const extra = id === "folders" || id === "emulation" || id === "retroAchievements" || isSetupExtra(id) || id === "news" || id === "discord" || id === "gameBar" || id === "padShortcuts" || id === "assistant";
   const canSkip = id !== "language" && id !== "appearance" && id !== "done";
   const current = resolveLanguageId(settings?.language);
   const [index, setIndex] = useState(0);
@@ -855,6 +859,8 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
     content = <SetupRetroAchievements onBack={() => go(step - 1)} onNext={next} />;
   } else if (id === "discord") {
     content = <SetupDiscord onBack={() => go(step - 1)} onNext={next} />;
+  } else if (id === "assistant") {
+    content = <SetupAssistant onBack={() => go(step - 1)} onNext={next} />;
   } else if (isSetupExtra(id)) {
     content = <SetupExtras step={id} onBack={() => go(step - 1)} onNext={next} />;
   } else if (id === "news") {
@@ -1114,6 +1120,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
   const lines = id === "language"
     ? [tIn(speech, "Hi, welcome to Aster!"), tIn(speech, "Choose your language.")]
     : guideKey === "appearance-accent" ? accentLines(appearanceAccents[restingAccent]?.[0] ?? "Yellow")
+    : id === "assistant" ? assistantLines
     : guideLines(id === "start" && startupShown === "options" ? "start-options" : id === "emulation" && emulationGuide ? emulationGuide : guideKey);
   const reduced = !!reducedMotion;
   const scene = ({ focus: look }: { focus?: { x: number; y: number } }): ReactNode => {
@@ -1130,6 +1137,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
       case "streaming": return <ScreenScene reduced={reduced} side="right" />;
       case "discord": return <ChatScene reduced={reduced} />;
       case "weather": return <WeatherScene reduced={reduced} />;
+      case "assistant": return <AssistantScene />;
       case "news": return <NewsScene reduced={reduced} side="right" />;
       case "done": return <FarewellScene reduced={reduced} />;
       default: return null;
@@ -1183,7 +1191,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
       </AnimatePresence>
       <SetupGuide sceneKey={id === "emulation" && emulationScene ? emulationScene : guideKey}
         slot={restoreBackup || startupProcesses || folderPicking ? null : guideSlot} lines={lines} lang={speech} scene={scene}
-        bubbleKey={id === "start" ? `${guideKey}:${startupShown}` : undefined}
+        bubbleKey={id === "assistant" ? assistantBubble : id === "start" ? `${guideKey}:${startupShown}` : undefined}
         back={dir.current.back} reduced={reduced} hush={launching} skipTypingWithConfirm={id !== "folders" && id !== "emulation"}
         dot={guideKey === "appearance-accent" && carouselPupil && !reduced && !leaving ? "transparent" : undefined}>
         {(eye) => <AnimatePresence>

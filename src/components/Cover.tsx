@@ -1,6 +1,8 @@
+import { EmulationConsoleMark, hasExtendedConsoleLogo } from "./EmulationConsoleMark";
+import { GamePassMark } from "./GamePassMark";
 import { SteamFamily } from "./SteamFamily";
 import { memo, useRef, useState } from "react";
-import { isGame, isPassTitle, useStore } from "../store";
+import { isGame, isPassTitle, sourceLabel, useStore } from "../store";
 import { t } from "../i18n";
 import type { Game } from "../types";
 import { installBarPercent, placeholderHue } from "../util";
@@ -144,6 +146,7 @@ export const Cover = memo(function Cover({
   const progress = install && installBarPercent(install);
   const pcSquare = useStore((s) => !storeArtwork && isGame(game) && s.settings?.aster?.gameCoverShape === "square");
   const search = searchResult !== undefined;
+  const namedPass = useStore(() => !!showName && isPassTitle(game));
   const update = useGameUpdate(game.installed && !install ? game.id : undefined);
   const buy = searchResult === "buy";
   const square = search || (shape ? shape === "square" : alwaysSquare || pcSquare);
@@ -223,7 +226,14 @@ export const Cover = memo(function Cover({
       </div>
       {game.userTag?.trim() && <CoverTag tag={game.userTag.trim()} focused={focused} frame={coverFrame} />}
       {bottomPassBadge && !install && !playing && passBadge}
-      {showName && <div className="cover-name">{game.name}</div>}
+      {showName && <div className="cover-caption">
+        <div className="cover-name">{game.name}</div>
+        {game.emulationPlatform && <div className="cover-platform">{hasExtendedConsoleLogo(game.emulationPlatform)
+          ? <EmulationConsoleMark consoleId={game.emulationPlatform} variant="extended" /> : sourceLabel(game)}</div>}
+        {!game.emulationPlatform && isGame(game) && game.source !== "custom" && <div className="cover-platform is-store">
+          {namedPass ? <><GamePassMark /><span>Xbox Game Pass</span></> : <><SourceIcon source={game.source} /><span>{sourceLabel(game)}</span></>}
+        </div>}
+      </div>}
     </div>
   );
 });

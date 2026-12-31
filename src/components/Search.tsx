@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useScreenEntry } from "../motion";
 import { AsterSearching } from "./AsterSearching";
@@ -38,6 +38,8 @@ export function Search() {
   const [query, setQuery] = useState("");
   const [zone, setZone] = useState<"keys" | "results">("keys");
   const [index, setIndex] = useState(0);
+  // The result under the mouse says its name as the one in focus does, also while the keyboard is open.
+  const [pointed, setPointed] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const surface = useScreenEntry<HTMLDivElement>(open ? "search" : null);
   const rail = useRef<HTMLDivElement>(null);
@@ -89,6 +91,8 @@ export function Search() {
     });
   }, [games, catalog, query, hits]);
   const i = Math.min(index, Math.max(0, results.length - 1));
+  const under = pointed !== null && results.some((g) => g.id === pointed) ? pointed : null;
+  const named = under ?? (zone === "results" ? results[i]?.id : undefined);
   useScrollFocus(rail, `${zone}${i}`, { axis: "x", align: "center" });
 
   useLayoutEffect(() => {
@@ -101,6 +105,14 @@ export function Search() {
       setIndex(0);
     }
   }, [open]);
+  const asked = useStore((state) => state.searchAsk);
+  useLayoutEffect(() => {
+    if (!open || !asked) return;
+    useStore.setState({ searchAsk: undefined });
+    setQuery(asked);
+    setIndex(0);
+    setZone("results");
+  }, [asked, open]);
 
   useEffect(() => {
     if (zone === "results" && results[i]) setFocus(results[i]);
@@ -111,11 +123,13 @@ export function Search() {
   useLayoutEffect(() => {
     rail.current?.scrollTo({ left: 0, behavior: "instant" });
     setIndex(0);
-  }, [query]);
+    setPointed(null);
+  }, [query, open]);
   const close = () => useStore.setState({ overlay: null });
   const goToResults = () => {
     if (!results.length) return false;
     input.current?.blur();
+    setPointed(null);
     setZone("results");
     return true;
   };
@@ -123,6 +137,7 @@ export function Search() {
   useInput(
     (a) => {
       if (a === "b" || a === "search") return close();
+      setPointed(null);
       const g = results[i];
       switch (a) {
         case "left":
@@ -171,6 +186,11 @@ export function Search() {
     close();
     void launch(g);
   });
+  // The row can also move under a still mouse (the wheel); a mouse the controller has put away points at nothing.
+  const point = (event: ReactPointerEvent) => {
+    if (event.pointerType !== "mouse" || !document.documentElement.hasAttribute("data-pointer-navigation")) return;
+    setPointed((event.target as Element).closest<HTMLElement>(".cover-frame")?.parentElement?.dataset.id ?? null);
+  };
   // The overlay fades out as it closes: never a cut back to the screen below.
   return (
     <AnimatePresence>{open && <motion.div key="search" className="search aster-search-keyboard" ref={surface} role="dialog" aria-modal="true" aria-label={t("Search")}
@@ -179,13 +199,15 @@ export function Search() {
         focused={zone === "keys"} aria-label={t("Search games")} placeholder={t("Search games")}
         onChange={(event) => { setQuery(event.target.value); setZone("keys"); }}
         onFocus={() => setZone("keys")} submit={goToResults} submitLabel={t("Search")} />
-      <div className={`search-results ${zone === "results" ? "is-active" : ""}`}>
+      <div className={`search-results ${named ? "is-active" : ""}`}>
         {results.length === 0 ? (
           query.trim() && (searching
             ? <div className="search-empty"><AsterSearching caption={t("Searching the stores…")} /></div>
             : <div className="search-empty">{t("No matches")}</div>)
         ) : (
           <div className="search-rail" ref={rail}
+            onPointerMove={point} onPointerOver={point}
+            onPointerLeave={() => setPointed(null)}
             onWheel={event => {
               const row = event.currentTarget;
               // Horizontal gestures and Shift+wheel already scroll natively.
@@ -215,7 +237,7 @@ export function Search() {
                 focused={zone === "results" && n === i}
                 running={running.some((r) => r.id === g.id)}
                 searchResult={resultAction(g, access[g.id], xboxOwned[g.id], gamePass)}
-                showName={zone === "results" && n === i}
+                showName={g.id === named}
                 onOptions={isGame(g) ? resultOptions : undefined}
                 onClick={resultClick}
               />

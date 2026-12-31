@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 import type { Catalog } from "../i18n";
 import { activityPanelStrings } from "./activity-panel";
 import { asterUpdateStrings } from "./aster-update";
@@ -5,6 +6,7 @@ import { batchStrings } from "./background-batches";
 import { controlCenterStrings } from "./control-center";
 import { controllerBatteryStrings } from "./controller-batteries";
 import { creditsStrings } from "./credits";
+import { openSenseStrings } from "./opensense";
 import { de } from "./de";
 import { desktopStrings } from "./desktop-controls";
 import { deviceStrings } from "./devices";
@@ -39,7 +41,7 @@ const tables = [deviceStrings, tonightStrings, steamDialogStrings, steamDownload
   activityPanelStrings, navigationStrings, windowsUpdateStrings, networkStrings, asterUpdateStrings, creditsStrings,
   libraryViewStrings, stremioSettingsStrings, settingsHelpStrings, batchStrings, desktopStrings, discordStrings,
   emulationSetupStrings, emulatorStrings, serviceStrings, setupExtrasStrings, controlCenterStrings,
-  gameCustomizationStrings, musicWelcomeStrings, nativeEmulatorStrings, nativeSettingHelp,
+  gameCustomizationStrings, musicWelcomeStrings, nativeEmulatorStrings, nativeSettingHelp, openSenseStrings,
   { de, es, fr, it, ru }] as Record<string, Catalog | undefined>[];
 
 /** One of the five languages written in this folder, all its tables in one. Only the build and the tests read it

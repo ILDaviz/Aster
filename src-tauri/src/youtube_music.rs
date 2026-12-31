@@ -1,3 +1,4 @@
+// Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
 use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{Duration, Instant}};
 use serde::Serialize;
 
@@ -49,7 +50,7 @@ impl YouTubeMusic {
     pub(crate) fn set_preview_gain(&self, gain: f32) -> Result<(), &'static str> {
         let mut player = self.1.lock().map_err(|_| "youtube-music-content")?;
         player.preview_gain = f64::from(gain);
-        if let Some(audio) = &player.audio { audio.volume(player.volume * player.preview_gain); }
+        if let Some(audio) = &player.audio { audio.volume(player.level()); }
         Ok(())
     }
 }
@@ -878,6 +879,9 @@ impl Player {
         Some(self.begin(order))
     }
 
+    /// The volume the person chose, with a preview counted in.
+    fn level(&self) -> f64 { self.volume * self.preview_gain }
+
     fn change(
         &mut self,
         change: YouTubePlayerChange,
@@ -886,7 +890,7 @@ impl Player {
             self.volume = volume.clamp(0., 1.);
             crate::music_volume::save(&self.volume_path, self.volume);
             if let Some(audio) = &self.audio {
-                audio.volume(self.volume * self.preview_gain);
+                audio.volume(self.level());
             }
         }
         if let Some(shuffle) = change.shuffle {
@@ -1049,7 +1053,7 @@ async fn load_order(
         let (volume, offset, mut cancel) = {
             let player = state.lock().map_err(|_| "youtube-music-content")?;
             if player.generation != generation { return Ok(None); }
-            (player.volume * player.preview_gain, player.seek.map_or(0., |s| s.0), player.cancel.subscribe())
+            (player.level(), player.seek.map_or(0., |s| s.0), player.cancel.subscribe())
         };
         let id = video_id(&url)?;
         let started = Instant::now();
@@ -1089,7 +1093,7 @@ async fn load_order(
     }
     player.pending = false;
     if let Some(audio) = result? {
-        audio.volume(player.volume * player.preview_gain);
+        audio.volume(player.level());
         player.audio = Some(audio);
         // The tracks after this one are asked for while this one plays, one at a time: «next» then starts at once.
         // Another choice stops the asking.
